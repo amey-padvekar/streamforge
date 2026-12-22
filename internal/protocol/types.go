@@ -24,14 +24,15 @@ const (
 type PacketType uint8
 
 const (
-	PacketTypeHello     PacketType = 0x01
-	PacketTypeAuth      PacketType = 0x02
-	PacketTypeFrame     PacketType = 0x03
-	PacketTypeHeartbeat PacketType = 0x04
-	PacketTypeAck       PacketType = 0x05
-	PacketTypeControl   PacketType = 0x06
-	PacketTypeError     PacketType = 0x07
-	PacketTypeInput     PacketType = 0x08
+	PacketTypeHello       PacketType = 0x01
+	PacketTypeAuth        PacketType = 0x02
+	PacketTypeFrame       PacketType = 0x03
+	PacketTypeHeartbeat   PacketType = 0x04
+	PacketTypeAck         PacketType = 0x05
+	PacketTypeControl     PacketType = 0x06
+	PacketTypeError       PacketType = 0x07
+	PacketTypeInput       PacketType = 0x08
+	PacketTypeFrameUpdate PacketType = 0x09
 )
 
 // InputEventType identifies the semantic meaning of an INPUT packet payload.
@@ -86,7 +87,8 @@ func IsKnownPacketType(t PacketType) bool {
 		PacketTypeAck,
 		PacketTypeControl,
 		PacketTypeError,
-		PacketTypeInput:
+		PacketTypeInput,
+		PacketTypeFrameUpdate:
 		return true
 	default:
 		return false

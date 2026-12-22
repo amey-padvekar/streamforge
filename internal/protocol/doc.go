@@ -25,6 +25,14 @@ Packet type extension policy:
 	- Do not repurpose retired type IDs; keep historical mappings for diagnostics.
 	- INPUT packet type uses PacketTypeInput (0x08) and must remain wire-stable once released.
 
+FRAME_UPDATE packet (0x09):
+	- Sent by the agent, forwarded by the server, and drawn by the viewer over the last FRAME.
+	- Payload, big-endian: screen width (2), screen height (2), JPEG quality (1), block count (2),
+		then per block: x (2), y (2), width (2), height (2), JPEG length (4), JPEG bytes.
+	- Blocks sit on a 128-pixel grid and are clipped at the right and bottom screen edges.
+	- The server ignores an update with no earlier FRAME of the same screen size, and rejects
+		a malformed one with parse_error.
+
 INPUT event wire-value policy:
 	- InputEventType values are explicitly assigned and append-only.
 	- Current values: MouseMove=0x10, MouseDown=0x11, MouseUp=0x12, MouseWheel=0x13,
