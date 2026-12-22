@@ -183,27 +183,39 @@ func (h *WSHandler) handleViewerConnection(s *session.Session, conn *websocket.C
 		_ = conn.Close()
 	}()
 
+	// writeFrame reports whether the connection is still usable.
+	writeFrame := func(frame []byte) bool {
+		_ = s.SetViewerConnectionState(viewerID, session.ConnectionStateStreaming, "viewer frame stream active")
+
+		writeMu.Lock()
+		err := conn.WriteMessage(websocket.BinaryMessage, frame)
+		writeMu.Unlock()
+		if err != nil {
+			metrics.IncTransportErrors(string(session.RoleViewer), "transport")
+			if websocket.IsUnexpectedCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
+				slog.Warn("viewer write failed", "sessionId", s.ID, "role", session.RoleViewer, "viewerId", viewerID, "frameId", 0, "packetType", protocol.PacketTypeFrame, "queueDepth", len(outbound), "framesDropped", s.DroppedFrames(), "errorCategory", "transport", "error", err)
+			}
+			return false
+		}
+		return true
+	}
+
 	for {
+		// Runs before the first wait and after every write, so a viewer that
+		// fell behind is caught up as soon as its queue is empty.
+		for _, packet := range s.TakeCatchUp(viewerID) {
+			if !writeFrame(packet) {
+				return
+			}
+		}
+
 		select {
 		case <-disconnect:
 			return
 		case frame, ok := <-outbound:
-			if !ok {
+			if !ok || !writeFrame(frame) {
 				return
 			}
-
-			_ = s.SetViewerConnectionState(viewerID, session.ConnectionStateStreaming, "viewer frame stream active")
-
-			writeMu.Lock()
-			if err := conn.WriteMessage(websocket.BinaryMessage, frame); err != nil {
-				writeMu.Unlock()
-				metrics.IncTransportErrors(string(session.RoleViewer), "transport")
-				if websocket.IsUnexpectedCloseError(err, websocket.CloseNormalClosure, websocket.CloseGoingAway) {
-					slog.Warn("viewer write failed", "sessionId", s.ID, "role", session.RoleViewer, "viewerId", viewerID, "frameId", 0, "packetType", protocol.PacketTypeFrame, "queueDepth", len(outbound), "framesDropped", s.DroppedFrames(), "errorCategory", "transport", "error", err)
-				}
-				return
-			}
-			writeMu.Unlock()
 		}
 	}
 }

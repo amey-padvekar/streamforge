@@ -94,7 +94,10 @@ func (h *WSHandler) handleAgentConnection(s *session.Session, conn *websocket.Co
 			return
 		}
 
-		header, _, err := protocol.ParsePacket(packet)
+		header, payload, err := protocol.ParsePacket(packet)
+		if err == nil && header.PacketType == protocol.PacketTypeFrameUpdate {
+			_, err = protocol.DecodeFrameUpdate(payload)
+		}
 		if err != nil {
 			metrics.IncTransportErrors(string(session.RoleAgent), "protocol")
 			slog.Warn("agent packet rejected", "sessionId", s.ID, "role", session.RoleAgent, "frameId", 0, "packetType", 0, "queueDepth", 0, "framesDropped", s.DroppedFrames(), "errorCategory", "protocol", "reason", err.Error())
@@ -117,10 +120,10 @@ func (h *WSHandler) handleAgentConnection(s *session.Session, conn *websocket.Co
 			continue
 		}
 
-		if header.PacketType != protocol.PacketTypeFrame {
+		if header.PacketType != protocol.PacketTypeFrame && header.PacketType != protocol.PacketTypeFrameUpdate {
 			metrics.IncTransportErrors(string(session.RoleAgent), "protocol")
 			slog.Warn("agent packet rejected", "sessionId", s.ID, "role", session.RoleAgent, "frameId", int64(header.SequenceID), "packetType", header.PacketType, "queueDepth", 0, "framesDropped", s.DroppedFrames(), "errorCategory", "protocol", "reason", "unsupported_agent_packet")
-			sendErrorResponse(conn, "unsupported_agent_packet", "expected FRAME or HEARTBEAT packet")
+			sendErrorResponse(conn, "unsupported_agent_packet", "expected FRAME, FRAME_UPDATE or HEARTBEAT packet")
 			closeWithProtocolError(conn, websocket.CloseUnsupportedData, "unsupported packet type")
 			return
 		}

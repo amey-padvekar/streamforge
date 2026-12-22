@@ -70,22 +70,25 @@ type Session struct {
 	agentLastSeen time.Time
 	idleSince     time.Time
 
-	viewerOutbound  map[string]chan []byte
-	viewerDropped   map[string]uint64
-	viewerStates    map[string]ConnectionState
-	viewerLastSeen  map[string]time.Time
-	viewerRoles     map[string]ViewerRole
-	viewerControl   map[string]bool
-	viewerGrantedBy map[string]string
-	viewerGrantedAt map[string]time.Time
-	viewerInputDrop map[string]uint64
-	inputDropReason map[string]uint64
-	viewerAbuse     map[string]uint64
-	agentInputQueue chan []byte
-	agentInputDrop  uint64
-	framesReceived  uint64
-	framesForwarded uint64
-	droppedFrames   uint64
+	viewerOutbound map[string]chan []byte
+	viewerDropped  map[string]uint64
+	// First packet each lagging viewer missed. Absent when the viewer is up to date.
+	viewerMissedFrom map[string]uint64
+	screen           screen
+	viewerStates     map[string]ConnectionState
+	viewerLastSeen   map[string]time.Time
+	viewerRoles      map[string]ViewerRole
+	viewerControl    map[string]bool
+	viewerGrantedBy  map[string]string
+	viewerGrantedAt  map[string]time.Time
+	viewerInputDrop  map[string]uint64
+	inputDropReason  map[string]uint64
+	viewerAbuse      map[string]uint64
+	agentInputQueue  chan []byte
+	agentInputDrop   uint64
+	framesReceived   uint64
+	framesForwarded  uint64
+	droppedFrames    uint64
 
 	mu sync.RWMutex
 }
@@ -451,6 +454,8 @@ func (s *Session) ExpireAndClose(reason string) {
 	for viewerID := range s.viewerDropped {
 		delete(s.viewerDropped, viewerID)
 	}
+	clear(s.viewerMissedFrom)
+	s.screen.clear()
 	for viewerID := range s.viewerInputDrop {
 		delete(s.viewerInputDrop, viewerID)
 	}
@@ -525,6 +530,7 @@ func (s *Session) DetachAgent(conn *websocket.Conn) {
 			close(s.agentInputQueue)
 			s.agentInputQueue = nil
 		}
+		s.screen.clear()
 		s.recomputeSessionStateLocked("agent detached")
 	}
 }
@@ -545,6 +551,9 @@ func (s *Session) AddViewer(viewerID string, conn *websocket.Conn, outbound chan
 	}
 	if s.viewerDropped == nil {
 		s.viewerDropped = make(map[string]uint64)
+	}
+	if s.viewerMissedFrom == nil {
+		s.viewerMissedFrom = make(map[string]uint64)
 	}
 	if s.viewerLastSeen == nil {
 		s.viewerLastSeen = make(map[string]time.Time)
@@ -575,6 +584,9 @@ func (s *Session) AddViewer(viewerID string, conn *websocket.Conn, outbound chan
 	s.viewerOutbound[viewerID] = outbound
 	s.viewerStates[viewerID] = ConnectionStateConnecting
 	s.viewerDropped[viewerID] = 0
+	if s.screen.fullPacket != nil {
+		s.viewerMissedFrom[viewerID] = 0 // A new viewer has missed everything.
+	}
 	s.viewerInputDrop[viewerID] = 0
 	s.viewerLastSeen[viewerID] = time.Now()
 	s.setViewerControlMetadataLocked(viewerID, ViewerRoleViewOnly, "", time.Time{})
@@ -600,6 +612,7 @@ func (s *Session) RemoveViewer(viewerID string) {
 		delete(s.viewerStates, viewerID)
 	}
 	delete(s.viewerDropped, viewerID)
+	delete(s.viewerMissedFrom, viewerID)
 	delete(s.viewerLastSeen, viewerID)
 	delete(s.viewerRoles, viewerID)
 	delete(s.viewerControl, viewerID)
@@ -634,18 +647,33 @@ func (s *Session) setViewerControlMetadataLocked(viewerID string, role ViewerRol
 	s.viewerGrantedAt[viewerID] = grantedAt
 }
 
+// EnqueueFrameForViewers stores a frame packet and queues it for every viewer.
+// A viewer whose queue is full gets nothing more until TakeCatchUp, because a
+// block update is only correct on top of everything before it.
 func (s *Session) EnqueueFrameForViewers(frame []byte) (forwarded int, dropped int) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	number, ok := s.screen.store(frame)
+	if !ok {
+		slog.Warn("frame update ignored", "sessionId", s.ID, "role", RoleAgent, "errorCategory", "protocol", "reason", "no full frame of the same size")
+		return 0, 0
+	}
+
 	for viewerID, outbound := range s.viewerOutbound {
-		select {
-		case outbound <- frame:
-			forwarded++
-		default:
-			dropped++
-			s.viewerDropped[viewerID]++
+		if _, behind := s.viewerMissedFrom[viewerID]; !behind {
+			select {
+			case outbound <- frame:
+				forwarded++
+				continue
+			default:
+				if number > 0 {
+					s.viewerMissedFrom[viewerID] = number
+				}
+			}
 		}
+		dropped++
+		s.viewerDropped[viewerID]++
 	}
 
 	return forwarded, dropped

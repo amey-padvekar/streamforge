@@ -127,6 +127,14 @@ func DecodeFrameUpdate(payload []byte) (FrameUpdate, error) {
 	return u, nil
 }
 
+// FrameSize reads the screen size from a FRAME payload.
+func FrameSize(payload []byte) (width, height uint16, ok bool) {
+	if len(payload) < 5 { // width, height, quality
+		return 0, 0, false
+	}
+	return binary.BigEndian.Uint16(payload[0:]), binary.BigEndian.Uint16(payload[2:]), true
+}
+
 func validateBlock(b Block, screenWidth, screenHeight uint16) error {
 	if b.X%BlockSize != 0 || b.Y%BlockSize != 0 || b.X >= screenWidth || b.Y >= screenHeight ||
 		b.Width != min(BlockSize, screenWidth-b.X) || b.Height != min(BlockSize, screenHeight-b.Y) {
