@@ -1,7 +1,10 @@
 import {
   type InputEnvelope,
   extractJpegPayload,
+  PACKET_TYPE_FRAME,
+  PACKET_TYPE_FRAME_UPDATE,
   parseFrameHeader,
+  parseFrameUpdate,
   encodeHello,
   encodeAuth,
   encodeHeartbeat,
@@ -263,12 +266,21 @@ export class Viewer {
         return;
       }
 
+      if (packetType !== PACKET_TYPE_FRAME && packetType !== PACKET_TYPE_FRAME_UPDATE) {
+        console.warn("ignoring unsupported packet", this.logFields({ packetType, errorCategory: "protocol" }));
+        return;
+      }
+
       this.setState("streaming");
-      this.enqueueRender(buffer);
+      if (packetType === PACKET_TYPE_FRAME) {
+        this.enqueueFrame(buffer);
+      } else {
+        this.enqueueUpdate(buffer);
+      }
     }
   }
 
-  private enqueueRender(buffer: ArrayBuffer): void {
+  private enqueueFrame(buffer: ArrayBuffer): void {
     const receivedAt = performance.now();
     const header = parseFrameHeader(buffer);
     if (!header) {
@@ -277,10 +289,27 @@ export class Viewer {
     }
 
     const jpeg = extractJpegPayload(buffer, header);
+    this.restartOnFailure(this.renderer.render(jpeg, header.width, header.height, receivedAt), header.frameId);
+  }
 
-    void this.renderer.render(jpeg, header.width, header.height, receivedAt).catch((error: unknown) => {
-      console.warn("viewer render failed", this.logFields({ frameId: header.frameId, packetType: "frame", errorCategory: "internal", error }));
+  private enqueueUpdate(buffer: ArrayBuffer): void {
+    const receivedAt = performance.now();
+    const update = parseFrameUpdate(buffer);
+    if (!update) {
+      this.restartOnFailure(Promise.reject(new Error("malformed frame update")), 0);
+      return;
+    }
+
+    this.restartOnFailure(this.renderer.renderBlocks(update.blocks, update.width, update.height, receivedAt), update.frameId);
+  }
+
+  /** Reconnects after a failed render, because the server then sends the whole screen again. */
+  private restartOnFailure(render: Promise<boolean>, frameId: number): void {
+    const socket = this.socket;
+    render.catch((error: unknown) => {
+      console.warn("viewer render failed; reconnecting", this.logFields({ frameId, packetType: "frame", errorCategory: "internal", error }));
       this.setState("stale");
+      socket?.close();
     });
   }
 

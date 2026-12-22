@@ -1,3 +1,5 @@
+import type { FrameBlock } from "./protocol";
+
 const FPS_WINDOW_MS = 1000;
 const LATENCY_BUCKETS_MS = [1, 2, 5, 10, 20, 50, 100, 200, 500] as const;
 
@@ -48,30 +50,32 @@ export interface RendererFrameSize {
   height: number;
 }
 
+interface WaitingFrame {
+  jpeg: Uint8Array;
+  width: number;
+  height: number;
+}
+
+interface WaitingCall {
+  receivedAtMs: number;
+  resolve: (drawn: boolean) => void;
+  reject: (error: unknown) => void;
+}
+
 export class Renderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D;
   private readonly frameTimestamps: number[] = [];
   private isRendering = false;
+  private waitingFull: WaitingFrame | null = null;
+  private readonly waitingBlocks = new Map<string, FrameBlock>();
+  private waiting: WaitingCall[] = [];
   private droppedFrames = 0;
   private lastFrameWidth = 0;
   private lastFrameHeight = 0;
   private readonly decodeLatency = new LatencyHistogram(LATENCY_BUCKETS_MS);
   private readonly renderLatency = new LatencyHistogram(LATENCY_BUCKETS_MS);
   private readonly decodeRenderLatency = new LatencyHistogram(LATENCY_BUCKETS_MS);
-
-  private logFields(overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> {
-    return {
-      sessionId: "unknown",
-      role: "viewer",
-      frameId: 0,
-      packetType: "frame",
-      queueDepth: this.isRendering ? 1 : 0,
-      framesDropped: this.droppedFrames,
-      errorCategory: "internal",
-      ...overrides,
-    };
-  }
 
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
@@ -84,51 +88,112 @@ export class Renderer {
     this.ctx = context;
   }
 
-  async render(
+  /**
+   * Draws a full frame. While another picture is being decoded, only the newest
+   * full frame waits. Resolves to false if a newer one replaced it.
+   */
+  render(
     jpeg: Uint8Array,
     frameWidth: number,
     frameHeight: number,
     receivedAtMs: number = performance.now(),
   ): Promise<boolean> {
-    if (this.isRendering) {
-      this.droppedFrames += 1;
-      console.warn("render dropped because previous frame is still decoding", this.logFields({
-        errorCategory: "backpressure",
-        framesDropped: this.droppedFrames,
-        frameWidth,
-        frameHeight,
-      }));
-      return false;
-    }
-
-    this.isRendering = true;
+    this.droppedFrames += this.waiting.length;
+    this.discardWaiting();
+    this.waitingFull = { jpeg, width: frameWidth, height: frameHeight };
     this.lastFrameWidth = frameWidth;
     this.lastFrameHeight = frameHeight;
+    return this.enqueue(receivedAtMs);
+  }
 
-    const jpegCopy = new Uint8Array(jpeg.byteLength);
-    jpegCopy.set(jpeg);
+  /**
+   * Draws changed blocks over the current picture. While another picture is being
+   * decoded, only the newest version of each block waits. Resolves to false if the
+   * blocks do not fit the current screen or a newer full frame replaced them.
+   */
+  renderBlocks(
+    blocks: FrameBlock[],
+    frameWidth: number,
+    frameHeight: number,
+    receivedAtMs: number = performance.now(),
+  ): Promise<boolean> {
+    if (frameWidth !== this.lastFrameWidth || frameHeight !== this.lastFrameHeight) {
+      return Promise.resolve(false);
+    }
+    for (const block of blocks) {
+      this.waitingBlocks.set(`${block.x},${block.y}`, block);
+    }
+    return this.enqueue(receivedAtMs);
+  }
 
-    const blob = new Blob([jpegCopy.buffer], { type: "image/jpeg" });
-    try {
-      const decodeStart = performance.now();
-      const bitmap = await createImageBitmap(blob);
-      const decodedAt = performance.now();
-      this.decodeLatency.observe(decodedAt - decodeStart);
+  private enqueue(receivedAtMs: number): Promise<boolean> {
+    return new Promise((resolve, reject) => {
+      this.waiting.push({ receivedAtMs, resolve, reject });
+      if (!this.isRendering) {
+        void this.drain();
+      }
+    });
+  }
+
+  private discardWaiting(): void {
+    this.waitingFull = null;
+    this.waitingBlocks.clear();
+    this.waiting.splice(0).forEach((call) => call.resolve(false));
+  }
+
+  private async drain(): Promise<void> {
+    this.isRendering = true;
+    while (this.waiting.length > 0) {
+      const full = this.waitingFull;
+      const blocks = [...this.waitingBlocks.values()];
+      const calls = this.waiting.splice(0);
+      this.waitingFull = null;
+      this.waitingBlocks.clear();
 
       try {
-        const renderStart = performance.now();
-        this.resizeCanvasIfNeeded(frameWidth || bitmap.width, frameHeight || bitmap.height);
-        this.ctx.drawImage(bitmap, 0, 0, this.canvas.width, this.canvas.height);
+        await this.draw(full, blocks);
         const renderedAt = performance.now();
-        this.renderLatency.observe(renderedAt - renderStart);
-        this.decodeRenderLatency.observe(renderedAt - receivedAtMs);
+        calls.forEach((call) => this.decodeRenderLatency.observe(renderedAt - call.receivedAtMs));
         this.recordFrameRendered();
-        return true;
-      } finally {
-        bitmap.close();
+        calls.forEach((call) => call.resolve(true));
+      } catch (error) {
+        // The picture is now incomplete, so only a full frame can continue it.
+        if (!this.waitingFull) {
+          this.discardWaiting();
+          this.lastFrameWidth = 0;
+          this.lastFrameHeight = 0;
+        }
+        calls.forEach((call) => call.reject(error));
       }
+    }
+    this.isRendering = false;
+  }
+
+  private async draw(full: WaitingFrame | null, blocks: FrameBlock[]): Promise<void> {
+    const decodeStart = performance.now();
+    const images = [...(full ? [full.jpeg] : []), ...blocks.map((block) => block.jpeg)];
+    const decoded = await Promise.allSettled(
+      images.map((jpeg) => createImageBitmap(new Blob([jpeg.slice()], { type: "image/jpeg" }))),
+    );
+    const bitmaps = decoded.flatMap((result) => (result.status === "fulfilled" ? [result.value] : []));
+
+    try {
+      const failed = decoded.find((result) => result.status === "rejected");
+      if (failed) {
+        throw failed.reason;
+      }
+
+      const renderStart = performance.now();
+      this.decodeLatency.observe(renderStart - decodeStart);
+      const blockBitmaps = full ? bitmaps.slice(1) : bitmaps;
+      if (full) {
+        this.resizeCanvasIfNeeded(full.width || bitmaps[0].width, full.height || bitmaps[0].height);
+        this.ctx.drawImage(bitmaps[0], 0, 0, this.canvas.width, this.canvas.height);
+      }
+      blockBitmaps.forEach((bitmap, i) => this.ctx.drawImage(bitmap, blocks[i].x, blocks[i].y));
+      this.renderLatency.observe(performance.now() - renderStart);
     } finally {
-      this.isRendering = false;
+      bitmaps.forEach((bitmap) => bitmap.close());
     }
   }
 

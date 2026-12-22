@@ -16,6 +16,7 @@ export const PACKET_TYPE_ACK = 0x05;
 export const PACKET_TYPE_CONTROL = 0x06;
 export const PACKET_TYPE_ERROR = 0x07;
 export const PACKET_TYPE_INPUT = 0x08;
+export const PACKET_TYPE_FRAME_UPDATE = 0x09;
 
 export const INPUT_EVENT_MOUSE_MOVE = 0x10;
 export const INPUT_EVENT_MOUSE_DOWN = 0x11;
@@ -555,4 +556,78 @@ export function extractJpegPayload(
   const payloadEnd = payloadStart + header.jpegPayloadLen;
 
   return new Uint8Array(buffer, payloadStart, payloadEnd - payloadStart);
+}
+
+const FRAME_UPDATE_HEADER_SIZE = 7; // screen width, screen height, quality, block count
+const BLOCK_HEADER_SIZE = 12; // x, y, width, height, JPEG length
+
+/** One changed part of the screen. */
+export interface FrameBlock {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  jpeg: Uint8Array;
+}
+
+export interface FrameUpdate {
+  frameId: number;
+  width: number;
+  height: number;
+  quality: number;
+  blocks: FrameBlock[];
+}
+
+/** Parses a FRAME_UPDATE packet. Returns null if it is malformed. */
+export function parseFrameUpdate(buffer: ArrayBuffer): FrameUpdate | null {
+  if (buffer.byteLength < PROTOCOL_HEADER_SIZE + FRAME_UPDATE_HEADER_SIZE) {
+    return null;
+  }
+
+  const view = new DataView(buffer);
+  if (
+    view.getUint8(VERSION_OFFSET) !== PROTOCOL_VERSION ||
+    view.getUint8(RESERVED_OFFSET) !== 0 ||
+    view.getUint8(PACKET_TYPE_OFFSET) !== PACKET_TYPE_FRAME_UPDATE ||
+    view.getUint32(PAYLOAD_LEN_OFFSET) !== buffer.byteLength - PROTOCOL_HEADER_SIZE
+  ) {
+    return null;
+  }
+
+  let offset = PROTOCOL_HEADER_SIZE;
+  const width = view.getUint16(offset);
+  const height = view.getUint16(offset + 2);
+  const quality = view.getUint8(offset + 4);
+  const count = view.getUint16(offset + 5);
+  offset += FRAME_UPDATE_HEADER_SIZE;
+
+  const blocks: FrameBlock[] = [];
+  for (let i = 0; i < count; i += 1) {
+    if (offset + BLOCK_HEADER_SIZE > buffer.byteLength) {
+      return null;
+    }
+    const block = {
+      x: view.getUint16(offset),
+      y: view.getUint16(offset + 2),
+      width: view.getUint16(offset + 4),
+      height: view.getUint16(offset + 6),
+    };
+    const size = view.getUint32(offset + 8);
+    offset += BLOCK_HEADER_SIZE;
+    if (
+      size === 0 ||
+      offset + size > buffer.byteLength ||
+      block.x + block.width > width ||
+      block.y + block.height > height
+    ) {
+      return null;
+    }
+    blocks.push({ ...block, jpeg: new Uint8Array(buffer, offset, size) });
+    offset += size;
+  }
+
+  if (count === 0 || offset !== buffer.byteLength) {
+    return null;
+  }
+  return { frameId: view.getUint32(SEQUENCE_ID_OFFSET), width, height, quality, blocks };
 }
