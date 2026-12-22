@@ -50,20 +50,10 @@ type encodeFrame struct {
 	encodedAt  time.Time
 }
 
-// sendFrame represents a frame at the send stage.
-type sendFrame struct {
-	frameID    uint32
-	data       []byte
-	capturedAt time.Time
-	encodedAt  time.Time
-	sentAt     time.Time
-}
-
 // Scheduler drives periodic frame capture/encode/send at a target FPS.
-// It uses three bounded channels to implement backpressure:
+// It uses two bounded channels to implement backpressure:
 // - captureOut: bounded queue of captured frames
 // - encodeOut: bounded queue of encoded frames
-// - sendOut: bounded queue of frames ready to send
 //
 // Adaptive FPS control:
 // - Monitors queue depth, send latency, and drop rate
@@ -85,12 +75,11 @@ type Scheduler struct {
 	// Pipeline stage channels (bounded for backpressure)
 	captureOut chan *captureFrame
 	encodeOut  chan *encodeFrame
-	sendOut    chan *sendFrame
 
 	// Pipeline statistics
 	captureDropped uint64
 	encodeDropped  uint64
-	sendDropped    uint64
+	sendDropped    uint64 // Frames lost to failed sends
 
 	// Drop tracking for controlled telemetry
 	lastCaptureDropped uint64
@@ -140,7 +129,7 @@ func NewScheduler(fps int, quality int, transport *agenttransport.WSTransport) *
 // It spawns three concurrent stages:
 // 1. Capture stage: periodically captures frames and enqueues to captureOut
 // 2. Encode stage: reads from captureOut, encodes, enqueues to encodeOut
-// 3. Send stage: reads from encodeOut, sends, enqueues to sendOut
+// 3. Send stage: reads from encodeOut and sends
 func (s *Scheduler) Start(ctx context.Context) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -159,7 +148,6 @@ func (s *Scheduler) Start(ctx context.Context) {
 	// Initialize bounded channels
 	s.captureOut = make(chan *captureFrame, stageChannelCapacity)
 	s.encodeOut = make(chan *encodeFrame, stageChannelCapacity)
-	s.sendOut = make(chan *sendFrame, stageChannelCapacity)
 
 	// Initialize telemetry tracking
 	s.lastTelemetryTime = time.Now()
@@ -179,7 +167,6 @@ func (s *Scheduler) Start(ctx context.Context) {
 		// Close channels
 		close(s.captureOut)
 		close(s.encodeOut)
-		close(s.sendOut)
 
 		s.mu.Unlock()
 	}()
@@ -404,7 +391,6 @@ func (s *Scheduler) encodeStage(ctx context.Context, stopCh chan struct{}, wg *s
 }
 
 // sendStage reads from encodeOut, constructs transport frame, and sends.
-// Implements drop-oldest policy when sendOut is full.
 // Tracks send latency for adaptive FPS control.
 func (s *Scheduler) sendStage(ctx context.Context, stopCh chan struct{}, wg *sync.WaitGroup) {
 	defer wg.Done()
@@ -432,10 +418,10 @@ func (s *Scheduler) sendStage(ctx context.Context, stopCh chan struct{}, wg *syn
 				encodedFrame.jpegBytes,
 			)
 			if err := s.transport.Send(frame); err != nil {
-				s.logger.Warn("frame send failed", "role", "agent", "frameId", encodedFrame.frameID, "packetType", "frame", "queueDepth", len(s.sendOut), "framesDropped", s.sendDropped, "errorCategory", "transport", "error", err)
+				s.sendDropped++
+				s.logger.Warn("frame send failed", "role", "agent", "frameId", encodedFrame.frameID, "packetType", "frame", "queueDepth", len(s.encodeOut), "framesDropped", s.sendDropped, "errorCategory", "transport", "error", err)
 				continue
 			}
-			sentAt := time.Now()
 			sendLatencyMs := float64(time.Since(sendStart)) / float64(time.Millisecond)
 			s.sendLatencyHist.Observe(sendLatencyMs)
 
@@ -443,37 +429,6 @@ func (s *Scheduler) sendStage(ctx context.Context, stopCh chan struct{}, wg *syn
 			s.mu.Lock()
 			s.sendLatencyAvgMs = updateEWMA(s.sendLatencyAvgMs, sendLatencyMs)
 			s.mu.Unlock()
-
-			sentFrame := &sendFrame{
-				frameID:    encodedFrame.frameID,
-				data:       frame,
-				capturedAt: encodedFrame.capturedAt,
-				encodedAt:  encodedFrame.encodedAt,
-				sentAt:     sentAt,
-			}
-
-			// Try to enqueue; if channel full, drop oldest and enqueue new
-			select {
-			case s.sendOut <- sentFrame:
-				// Successfully enqueued
-			default:
-				// Channel is full; drop oldest frame
-				select {
-				case <-s.sendOut:
-					// Drop oldest
-					s.sendDropped++
-				default:
-					// Channel is empty (shouldn't happen with capacity > 0)
-				}
-				// Enqueue new frame
-				select {
-				case s.sendOut <- sentFrame:
-					// Enqueued after drop
-				default:
-					// Still full (shouldn't happen after drop), skip tracking
-					s.logger.Warn("send stage: could not enqueue after drop", "role", "agent", "frameId", encodedFrame.frameID, "queueDepth", len(s.sendOut), "framesDropped", s.sendDropped, "errorCategory", "backpressure")
-				}
-			}
 
 			s.logger.Debug("send stage", "role", "agent", "frameId", encodedFrame.frameID, "packetType", "frame", "sendMs", roundTo2(sendLatencyMs))
 		}
@@ -529,8 +484,7 @@ func (s *Scheduler) telemetryReporter(ctx context.Context, stopCh chan struct{},
 			// Build telemetry log with queue depths
 			captureQueueDepth := len(s.captureOut)
 			encodeQueueDepth := len(s.encodeOut)
-			sendQueueDepth := len(s.sendOut)
-			queueRatio := float64(captureQueueDepth+encodeQueueDepth+sendQueueDepth) / float64(stageChannelCapacity*3)
+			queueRatio := float64(captureQueueDepth+encodeQueueDepth) / float64(stageChannelCapacity*2)
 
 			s.adjustAdaptiveFPS(queueRatio, s.sendLatencyAvgMs, totalDropRate)
 			s.adjustAdaptiveQuality(s.sendLatencyAvgMs, totalDropRate)
@@ -546,8 +500,7 @@ func (s *Scheduler) telemetryReporter(ctx context.Context, stopCh chan struct{},
 				"currentQuality", s.currentQuality,
 				"captureQueueDepth", captureQueueDepth,
 				"encodeQueueDepth", encodeQueueDepth,
-				"sendQueueDepth", sendQueueDepth,
-				"queueDepth", captureQueueDepth+encodeQueueDepth+sendQueueDepth,
+				"queueDepth", captureQueueDepth+encodeQueueDepth,
 				"queueDepthRatio", roundTo2(queueRatio),
 				"captureDropped", s.captureDropped,
 				"encodeDropped", s.encodeDropped,
@@ -600,7 +553,7 @@ func (s *Scheduler) telemetryReporter(ctx context.Context, stopCh chan struct{},
 					"dropsInWindow", sendDeltaDrops,
 					"framesDropped", s.captureDropped+s.encodeDropped+s.sendDropped,
 					"dropRate", roundTo2(sendDropRate),
-					"queueDepth", sendQueueDepth,
+					"queueDepth", encodeQueueDepth,
 					"reason", "transport or network congestion",
 					"errorCategory", "backpressure",
 				)
@@ -830,7 +783,6 @@ type DropStats struct {
 	TotalDropped      uint64
 	CaptureQueueDepth int
 	EncodeQueueDepth  int
-	SendQueueDepth    int
 }
 
 // GetDropStats returns current pipeline drop statistics and queue depths.
@@ -851,6 +803,5 @@ func (s *Scheduler) GetDropStats() DropStats {
 		TotalDropped:      total,
 		CaptureQueueDepth: len(s.captureOut),
 		EncodeQueueDepth:  len(s.encodeOut),
-		SendQueueDepth:    len(s.sendOut),
 	}
 }
