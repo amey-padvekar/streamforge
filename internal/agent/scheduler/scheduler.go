@@ -7,10 +7,11 @@ import (
 	"math"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"streamforge/internal/agent/capture"
-	"streamforge/internal/agent/encoder"
+	"streamforge/internal/agent/diff"
 	agenttransport "streamforge/internal/agent/transport"
 )
 
@@ -42,10 +43,8 @@ type captureFrame struct {
 // encodeFrame represents a frame at the encode stage.
 type encodeFrame struct {
 	frameID    uint32
-	jpegBytes  []byte
-	width      uint16
-	height     uint16
-	quality    uint8
+	packets    [][]byte
+	blocks     []image.Rectangle // Changed blocks, or empty for a full frame.
 	capturedAt time.Time
 	encodedAt  time.Time
 }
@@ -66,6 +65,10 @@ type Scheduler struct {
 	currentQuality int // Current dynamic JPEG quality
 	tickInterval   time.Duration
 	transport      *agenttransport.WSTransport
+	frameMode      FrameMode
+	tracker        *diff.Tracker // Used only by the encode stage
+	lastReconnects uint64        // Used only by the encode stage
+	sendFailed     atomic.Bool   // Set by the send stage; the next frame must be full
 	logger         *slog.Logger
 
 	mu      sync.Mutex
@@ -103,7 +106,7 @@ type Scheduler struct {
 }
 
 // NewScheduler constructs a scheduler for the capture pipeline.
-func NewScheduler(fps int, quality int, transport *agenttransport.WSTransport) *Scheduler {
+func NewScheduler(fps int, quality int, mode FrameMode, transport *agenttransport.WSTransport) *Scheduler {
 	if fps <= 0 {
 		fps = defaultFPS
 	}
@@ -118,6 +121,8 @@ func NewScheduler(fps int, quality int, transport *agenttransport.WSTransport) *
 		currentQuality:    quality,
 		tickInterval:      time.Second / time.Duration(fps),
 		transport:         transport,
+		frameMode:         mode,
+		tracker:           diff.NewTracker(quality),
 		logger:            slog.Default(),
 		maxPressureFrames: (fps * 5) / 5, // Sample 5 seconds of frames
 		encodeLatencyHist: newLatencyHistogram(latencyBucketsMs),
@@ -311,7 +316,7 @@ func (s *Scheduler) captureStage(ctx context.Context, stopCh chan struct{}, wg *
 	}
 }
 
-// encodeStage reads from captureOut, encodes JPEG, and enqueues to encodeOut.
+// encodeStage reads from captureOut, encodes what changed, and enqueues to encodeOut.
 // Implements drop-oldest policy when encodeOut is full.
 func (s *Scheduler) encodeStage(ctx context.Context, stopCh chan struct{}, wg *sync.WaitGroup) {
 	defer wg.Done()
@@ -335,29 +340,13 @@ func (s *Scheduler) encodeStage(ctx context.Context, stopCh chan struct{}, wg *s
 			s.mu.Unlock()
 
 			encodeStart := time.Now()
-			jpegBytes, err := encoder.EncodeJPEG(frame.img, quality)
+			encodedFrame, err := s.encodeCapture(frame, quality)
 			if err != nil {
-				s.logger.Warn("jpeg encode failed", "role", "agent", "frameId", frame.frameID, "errorCategory", "internal", "error", err)
+				s.logger.Warn("frame encode failed", "role", "agent", "frameId", frame.frameID, "errorCategory", "internal", "error", err)
 				continue
 			}
-			encodedAt := time.Now()
-
-			bounds := frame.img.Bounds()
-			width := bounds.Dx()
-			height := bounds.Dy()
-			if width <= 0 || height <= 0 || width > 0xFFFF || height > 0xFFFF {
-				s.logger.Warn("invalid frame dimensions", "width", width, "height", height)
-				continue
-			}
-
-			encodedFrame := &encodeFrame{
-				frameID:    frame.frameID,
-				jpegBytes:  jpegBytes,
-				width:      uint16(width),
-				height:     uint16(height),
-				quality:    uint8(quality),
-				capturedAt: frame.capturedAt,
-				encodedAt:  encodedAt,
+			if encodedFrame == nil {
+				continue // The screen did not change.
 			}
 
 			// Try to enqueue; if channel full, drop oldest and enqueue new
@@ -367,8 +356,9 @@ func (s *Scheduler) encodeStage(ctx context.Context, stopCh chan struct{}, wg *s
 			default:
 				// Channel is full; drop oldest frame
 				select {
-				case <-s.encodeOut:
+				case dropped := <-s.encodeOut:
 					// Drop oldest
+					s.recordEncodedDrop(dropped)
 					s.encodeDropped++
 				default:
 					// Channel is empty (shouldn't happen with capacity > 0)
@@ -379,6 +369,7 @@ func (s *Scheduler) encodeStage(ctx context.Context, stopCh chan struct{}, wg *s
 					// Enqueued after drop
 				default:
 					// Still full (shouldn't happen after drop), skip this frame
+					s.recordEncodedDrop(encodedFrame)
 					s.logger.Warn("encode stage: could not enqueue after drop", "role", "agent", "frameId", frame.frameID, "queueDepth", len(s.encodeOut), "framesDropped", s.encodeDropped, "errorCategory", "backpressure")
 				}
 			}
@@ -390,7 +381,7 @@ func (s *Scheduler) encodeStage(ctx context.Context, stopCh chan struct{}, wg *s
 	}
 }
 
-// sendStage reads from encodeOut, constructs transport frame, and sends.
+// sendStage reads from encodeOut, and sends the packets.
 // Tracks send latency for adaptive FPS control.
 func (s *Scheduler) sendStage(ctx context.Context, stopCh chan struct{}, wg *sync.WaitGroup) {
 	defer wg.Done()
@@ -410,15 +401,9 @@ func (s *Scheduler) sendStage(ctx context.Context, stopCh chan struct{}, wg *syn
 			}
 
 			sendStart := time.Now()
-			frame := agenttransport.EncodeFrame(
-				encodedFrame.frameID,
-				encodedFrame.width,
-				encodedFrame.height,
-				encodedFrame.quality,
-				encodedFrame.jpegBytes,
-			)
-			if err := s.transport.Send(frame); err != nil {
+			if err := s.sendPackets(encodedFrame.packets); err != nil {
 				s.sendDropped++
+				s.sendFailed.Store(true)
 				s.logger.Warn("frame send failed", "role", "agent", "frameId", encodedFrame.frameID, "packetType", "frame", "queueDepth", len(s.encodeOut), "framesDropped", s.sendDropped, "errorCategory", "transport", "error", err)
 				continue
 			}
@@ -433,6 +418,15 @@ func (s *Scheduler) sendStage(ctx context.Context, stopCh chan struct{}, wg *syn
 			s.logger.Debug("send stage", "role", "agent", "frameId", encodedFrame.frameID, "packetType", "frame", "sendMs", roundTo2(sendLatencyMs))
 		}
 	}
+}
+
+func (s *Scheduler) sendPackets(packets [][]byte) error {
+	for _, packet := range packets {
+		if err := s.transport.Send(packet); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // telemetryReporter periodically logs pipeline statistics and drop metrics.

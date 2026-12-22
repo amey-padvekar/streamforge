@@ -5,15 +5,17 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	agenttransport "streamforge/internal/agent/transport"
 )
 
 // Successful sends used to count as drops, which kept quality and FPS at their minimum.
 func TestSendStage_SuccessfulSendsAreNotDrops(t *testing.T) {
 	server := newFakeServer(t)
-	s := NewScheduler(20, 75, server.connect(t))
+	s := NewScheduler(20, 75, FrameModeBlocks, server.connect(t))
 	s.encodeOut = make(chan *encodeFrame, 10)
 	for i := 0; i < 10; i++ {
-		s.encodeOut <- &encodeFrame{frameID: uint32(i), jpegBytes: []byte{1}, width: 1, height: 1, quality: 75}
+		s.encodeOut <- &encodeFrame{frameID: uint32(i), packets: [][]byte{agenttransport.EncodeFrame(uint32(i), 1, 1, 75, []byte{1})}}
 	}
 	close(s.encodeOut)
 

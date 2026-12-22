@@ -2,7 +2,7 @@
 
 ## Overview
 
-Streamforge is an end-to-end desktop streaming MVP that captures your Windows desktop, encodes it as JPEG frames, transmits them over WebSocket through a server, and renders them in a browser viewer. It includes built-in telemetry to observe pipeline performance.
+Streamforge is an end-to-end desktop streaming MVP that captures your Windows or macOS desktop, encodes what changed as JPEG, transmits them over WebSocket through a server, and renders them in a browser viewer. It includes built-in telemetry to observe pipeline performance.
 
 **Phase 1 Deliverables:**
 - Live remote desktop visible in browser
@@ -30,7 +30,7 @@ Streamforge is an end-to-end desktop streaming MVP that captures your Windows de
 ## Prerequisites
 
 ### System Requirements
-- **Windows 10 or later** (agent requires Windows API)
+- **Windows 10 or later**, or **macOS 14 or later** with Xcode command line tools (for the agent)
 - **Go 1.21+** (to build agent and server)
 - **Node.js 18+ and npm** (to build viewer)
 - **Modern web browser** (Chrome, Firefox, Safari, Edge)
@@ -392,6 +392,7 @@ curl http://localhost:8080/api/sessions
 | `AGENT_TOKEN` | (required) | Agent token from `POST /api/sessions` |
 | `TARGET_FPS` | `20` | Target capture FPS (1–60) |
 | `JPEG_QUALITY` | `75` | JPEG quality (1–100) |
+| `FRAME_MODE` | `blocks` | `blocks` sends only changed parts of the screen; `full` sends the whole screen every frame |
 
 ### Server Environment Variables
 

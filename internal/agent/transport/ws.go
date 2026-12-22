@@ -405,6 +405,20 @@ func (t *WSTransport) connectOnce() (*websocket.Conn, error) {
 	return conn, nil
 }
 
+// Connected reports whether there is a live connection.
+func (t *WSTransport) Connected() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.conn != nil
+}
+
+// ReconnectCount returns how many times the connection was re-established.
+func (t *WSTransport) ReconnectCount() uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.reconnectCount
+}
+
 func (t *WSTransport) wasConnectedBefore() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()

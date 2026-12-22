@@ -28,6 +28,10 @@ func main() {
 	agentToken := os.Getenv("AGENT_TOKEN")
 	targetFPS := envInt("TARGET_FPS", defaultTargetFPS)
 	jpegQuality := envInt("JPEG_QUALITY", defaultJPEGQuality)
+	frameMode, ok := scheduler.ParseFrameMode(os.Getenv("FRAME_MODE"))
+	if !ok {
+		logger.Warn("unknown FRAME_MODE; using fallback", "value", os.Getenv("FRAME_MODE"), "fallback", frameMode)
+	}
 
 	if serverURL == "" || sessionID == "" || agentToken == "" {
 		logger.Error("missing required environment variables", "required", "SERVER_URL, SESSION_ID, AGENT_TOKEN")
@@ -46,7 +50,7 @@ func main() {
 		os.Exit(1)
 	}
 
-	sch := scheduler.NewScheduler(targetFPS, jpegQuality, transport)
+	sch := scheduler.NewScheduler(targetFPS, jpegQuality, frameMode, transport)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -56,6 +60,7 @@ func main() {
 		"sessionID", sessionID,
 		"targetFPS", targetFPS,
 		"jpegQuality", jpegQuality,
+		"frameMode", frameMode,
 	)
 
 	sch.Start(ctx)
