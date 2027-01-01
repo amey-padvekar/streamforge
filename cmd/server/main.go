@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"streamforge/internal/server/auth"
 	"streamforge/internal/server/metrics"
 	"streamforge/internal/server/router"
 	"streamforge/internal/server/session"
@@ -20,7 +21,16 @@ import (
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
-	addr := resolveServerAddr()
+	apiKey := strings.TrimSpace(os.Getenv("API_KEY"))
+	addr := resolveServerAddr(apiKey)
+	certFile, keyFile := os.Getenv("TLS_CERT_FILE"), os.Getenv("TLS_KEY_FILE")
+	if (certFile == "") != (keyFile == "") {
+		logger.Error("set both TLS_CERT_FILE and TLS_KEY_FILE, or neither")
+		os.Exit(1)
+	}
+	if apiKey == "" && !strings.HasPrefix(addr, "127.0.0.1:") && !strings.HasPrefix(addr, "localhost:") {
+		logger.Warn("API_KEY is not set: anyone who can reach this server can create sessions", "addr", addr)
+	}
 
 	registry := session.NewRegistry()
 	prometheusMetrics := metrics.NewPrometheus()
@@ -33,10 +43,10 @@ func main() {
 		writer.WriteHeader(http.StatusOK)
 		_, _ = writer.Write([]byte("ok"))
 	})
-	mux.HandleFunc("/api/sessions", sessionHandler.HandleSessions)
-	mux.HandleFunc("/api/sessions/", sessionHandler.HandleSessionMetrics)
+	mux.Handle("/api/sessions", auth.RequireAPIKey(apiKey, http.HandlerFunc(sessionHandler.HandleSessions)))
+	mux.Handle("/api/sessions/", auth.RequireAPIKey(apiKey, http.HandlerFunc(sessionHandler.HandleSessionMetrics)))
 	mux.HandleFunc("/ws/session/", wsHandler.HandleSessionWS)
-	mux.Handle("/metrics", prometheusMetrics.Handler())
+	mux.Handle("/metrics", auth.RequireAPIKey(apiKey, prometheusMetrics.Handler()))
 
 	server := &http.Server{
 		Addr:              addr,
@@ -54,8 +64,12 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("streamforge server starting", "addr", addr)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Info("streamforge server starting", "addr", addr, "tls", certFile != "")
+		listen := server.ListenAndServe
+		if certFile != "" {
+			listen = func() error { return server.ListenAndServeTLS(certFile, keyFile) }
+		}
+		if err := listen(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 			return
 		}
@@ -160,7 +174,14 @@ func startSessionTelemetryLogger(ctx context.Context, registry *session.Registry
 	}()
 }
 
-func resolveServerAddr() string {
+// resolveServerAddr picks the listen address. Without an API key it defaults to
+// this computer only; an explicit SERVER_ADDR is always respected.
+func resolveServerAddr(apiKey string) string {
+	host := ""
+	if apiKey == "" {
+		host = "127.0.0.1"
+	}
+
 	if addr := strings.TrimSpace(os.Getenv("SERVER_ADDR")); addr != "" {
 		if strings.HasPrefix(addr, ":") || strings.Contains(addr, ":") {
 			return addr
@@ -170,12 +191,8 @@ func resolveServerAddr() string {
 	}
 
 	if port := strings.TrimSpace(os.Getenv("PORT")); port != "" {
-		if strings.HasPrefix(port, ":") {
-			return port
-		}
-
-		return ":" + port
+		return host + ":" + strings.TrimPrefix(port, ":")
 	}
 
-	return ":8080"
+	return host + ":8080"
 }
