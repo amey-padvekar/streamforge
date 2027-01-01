@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>HelpCo desk</title>
+    <link rel="icon" href="data:," />
+    <script type="importmap">
+      { "imports": { "@streamforge/viewer": "/viewer.js" } }
+    </script>
+    <style>
+      :root { --ink: #12304a; --quiet: #4d6679; --sky: #dcebf5; --line: #b9d2e2; --marigold: #ffb81c; }
+      * { box-sizing: border-box; }
+      [hidden] { display: none !important; }
+      body { margin: 0; min-height: 100vh; display: grid; grid-template: auto 1fr / 19rem 1fr; background: var(--sky); color: var(--ink); font: 16px/1.45 "Avenir Next", "Segoe UI", sans-serif; }
+      header { grid-column: 1 / -1; padding: 1rem 1.5rem; font-size: 1.35rem; font-weight: 700; }
+      nav { padding: 0 0.75rem 1.5rem 1.5rem; }
+      h2 { margin: 0 0 0.75rem; font-size: 1rem; }
+      ul { margin: 0; padding: 0; list-style: none; }
+      button { font: inherit; color: inherit; cursor: pointer; }
+      :focus-visible { outline: 3px solid var(--ink); outline-offset: 2px; }
+      li button { width: 100%; padding: 0.75rem 1rem; border: 0; border-left: 5px solid transparent; background: none; text-align: left; }
+      li button:hover { background: #ffffff80; }
+      li button[aria-current="true"] { border-color: var(--marigold); background: #fff; }
+      li strong, li span { display: block; overflow-wrap: anywhere; }
+      li span, #empty { color: var(--quiet); }
+      code { font-size: 0.85rem; overflow-wrap: anywhere; }
+      main { min-width: 0; padding: 1.5rem; background: #fff; border-radius: 1.5rem 0 0 0; }
+      .bar { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; align-items: center; justify-content: space-between; min-height: 2.75rem; margin-bottom: 1rem; }
+      .bar h1 { margin: 0; font-size: 1.35rem; }
+      .bar p { margin: 0; color: var(--quiet); }
+      #control { padding: 0.6rem 1.1rem; border: 0; border-radius: 99px; background: var(--marigold); font-weight: 600; }
+      .screen { position: relative; aspect-ratio: 16 / 10; max-height: calc(100vh - 11rem); background: var(--sky); border: 1px solid var(--line); }
+      .screen canvas { display: block; width: 100%; height: 100%; object-fit: contain; }
+      #status { position: absolute; inset: 0; display: grid; place-items: center; margin: 0; padding: 1rem; background: var(--sky); text-align: center; }
+      @media (max-width: 45rem) {
+        body { grid-template: auto auto 1fr / 1fr; }
+        nav { padding: 0 1rem 1rem; }
+        main { border-radius: 1.5rem 1.5rem 0 0; padding: 1rem; }
+      }
+    </style>
+  </head>
+  <body>
+    <header>HelpCo desk</header>
+    <nav>
+      <h2>Customers asking for help</h2>
+      <ul id="requests"></ul>
+      <div id="empty">
+        <p>Nobody right now. To act as a customer and share this computer's screen, run:</p>
+        <code>node examples/helpco/customer.mjs</code>
+      </div>
+      <p id="offline" role="alert" hidden>Cannot load the list. Is the HelpCo server running?</p>
+    </nav>
+    <main>
+      <div class="bar">
+        <div>
+          <h1 id="name">Choose a customer</h1>
+          <p id="problem">Their screen appears here.</p>
+        </div>
+        <button id="control" type="button" hidden>Take control</button>
+      </div>
+      <div class="screen" id="screen" hidden>
+        <p id="status" role="status"></p>
+      </div>
+    </main>
+
+    <script type="module">
+      import { Viewer } from "@streamforge/viewer";
+
+      const $ = (id) => document.getElementById(id);
+      const STATUS = {
+        connecting: "Connecting",
+        waiting: "Waiting for the customer to share their screen",
+        live: "",
+        reconnecting: "Connection lost. Trying again",
+        ended: "This session has ended. Ask the customer to start a new one",
+      };
+      let viewer = null;
+      let current = null;
+      let control = { allowed: false, active: false };
+
+      function open(serverUrl, request) {
+        viewer?.disconnect();
+        current = request.sessionId;
+        $("name").textContent = request.name;
+        $("problem").textContent = request.problem;
+        $("screen").hidden = false;
+        // A new canvas, so the last customer's screen is gone.
+        const canvas = document.createElement("canvas");
+        canvas.setAttribute("aria-label", `${request.name}'s screen`);
+        $("screen").querySelector("canvas")?.remove();
+        $("screen").prepend(canvas);
+
+        let status = "connecting";
+        const render = () => {
+          $("status").hidden = status === "live";
+          $("status").textContent = STATUS[status];
+          $("control").hidden = status !== "live" || !control.allowed;
+          $("control").textContent = control.active ? "Stop controlling (Esc)" : "Take control";
+        };
+        viewer = new Viewer({
+          serverUrl,
+          sessionId: request.sessionId,
+          token: request.token,
+          canvas,
+          onStatusChange: (next) => { status = next; render(); },
+          onControlChange: (next) => { control = next; render(); },
+        });
+        viewer.connect();
+      }
+
+      $("control").addEventListener("click", () => viewer.setControl(!control.active));
+
+      let shown = "";
+      async function refresh() {
+        try {
+          const { serverUrl, requests } = await (await fetch("/requests")).json();
+          $("offline").hidden = true;
+          $("empty").hidden = requests.length > 0;
+          const ids = requests.map((request) => request.sessionId).join();
+          if (ids === shown) return; // Rebuilding the list would lose keyboard focus.
+          shown = ids;
+          $("requests").replaceChildren(...requests.map((request) => {
+            const button = document.createElement("button");
+            const name = document.createElement("strong");
+            const problem = document.createElement("span");
+            name.textContent = request.name;
+            problem.textContent = request.problem;
+            button.append(name, problem);
+            button.setAttribute("aria-current", String(request.sessionId === current));
+            button.addEventListener("click", () => {
+              $("requests").querySelector('[aria-current="true"]')?.setAttribute("aria-current", "false");
+              button.setAttribute("aria-current", "true");
+              open(serverUrl, request);
+            });
+            const item = document.createElement("li");
+            item.append(button);
+            return item;
+          }));
+        } catch {
+          $("offline").hidden = false;
+        }
+      }
+      void refresh();
+      setInterval(refresh, 2000);
+    </script>
+  </body>
+</html>

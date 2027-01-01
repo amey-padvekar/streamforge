@@ -1,11 +1,8 @@
 import { element } from "./dom";
-import { setControlEnabled, startInputCapture, stopInputCapture } from "./input";
 import type { Invite } from "./link";
-import type { DisplayInfo } from "./protocol";
-import { Renderer } from "./renderer";
-import { Viewer, type ViewerConnectionState } from "./viewer";
+import { type ControlState, type EndReason, Viewer, type ViewerStatus } from "./sdk";
 
-const REJECTIONS: Record<string, [title: string, detail: string]> = {
+const REJECTIONS: Record<EndReason, [title: string, detail: string]> = {
   token_expired: ["This link has expired", "Ask the person who sent it for a new one."],
   auth_rejected: ["This link does not work", "Check that you copied all of it, or ask for a new one."],
   session_not_found: ["This session has ended", "Ask the person who sent the link for a new one."],
@@ -19,25 +16,24 @@ export function startWatchPage(invite: Invite): void {
   const displaySelect = element<HTMLSelectElement>("display-select");
   const fullscreenButton = element<HTMLButtonElement>("fullscreen-button");
   const hint = element("control-hint");
-  const renderer = new Renderer(canvas);
 
-  let state: ViewerConnectionState = "connecting";
-  let screenShared = true; // Until the server says otherwise.
-  let rejection: string | null = null;
-  let controlAllowed = false;
-  let controlling = false;
+  let status: ViewerStatus = "connecting";
+  let endReason: EndReason | undefined;
+  let control: ControlState = { allowed: false, active: false };
 
   const message = (): [title: string, detail: string] | null => {
-    if (rejection) {
-      return REJECTIONS[rejection];
+    switch (status) {
+      case "connecting":
+        return ["Connecting", ""];
+      case "waiting":
+        return ["Waiting for the screen", "It appears here as soon as sharing starts."];
+      case "live":
+        return null;
+      case "reconnecting":
+        return ["Connection lost", "Trying again."];
+      case "ended":
+        return endReason ? REJECTIONS[endReason] : ["Disconnected", ""];
     }
-    if (state === "stale") {
-      return ["Connection lost", "Trying again."];
-    }
-    if (state === "authenticated" || (state === "streaming" && !screenShared)) {
-      return ["Waiting for the screen", "It appears here as soon as sharing starts."];
-    }
-    return state === "streaming" ? null : ["Connecting", ""];
   };
 
   const render = (): void => {
@@ -45,68 +41,35 @@ export function startWatchPage(invite: Invite): void {
     card.hidden = text === null;
     element("watch-status").textContent = text?.[0] ?? "";
     element("watch-detail").textContent = text?.[1] ?? "";
-    controlButton.hidden = !controlAllowed || text !== null;
-    controlButton.textContent = controlling ? "Stop controlling" : "Take control";
-    controlButton.setAttribute("aria-pressed", String(controlling));
-    displaySelect.disabled = !controlAllowed;
+    controlButton.hidden = !control.allowed || text !== null;
+    controlButton.textContent = control.active ? "Stop controlling" : "Take control";
+    controlButton.setAttribute("aria-pressed", String(control.active));
+    displaySelect.disabled = !control.allowed;
     const typing = document.activeElement === canvas;
-    hint.textContent = !controlling || text ? "" : typing ? "You are in control. Press Esc to stop" : "Click the screen to type";
-  };
-
-  const capture = startInputCapture({
-    canvas,
-    viewerId: "viewer",
-    getRenderedFrameSize: () => renderer.getLastFrameSize(),
-    onInput: (input) => viewer.enqueueInput(input),
-    onControlEnabledChange: (enabled) => {
-      controlling = enabled;
-      render();
-    },
-  });
-
-  const control = (enabled: boolean): void => {
-    controlling = enabled;
-    setControlEnabled(capture, enabled);
-    if (enabled) {
-      canvas.focus();
-    } else {
-      canvas.blur();
-    }
-    render();
+    hint.textContent = !control.active || text ? "" : typing ? "You are in control. Press Esc to stop" : "Click the screen to type";
   };
 
   const viewer = new Viewer({
     serverUrl: window.location.origin,
     sessionId: invite.sessionId,
-    viewerToken: invite.token,
-    renderer,
-    onStateChange: (next) => {
-      state = next;
+    token: invite.token,
+    canvas,
+    onStatusChange: (next, reason) => {
+      status = next;
+      endReason = reason;
       render();
     },
-    onControlAllowedChange: (allowed) => {
-      controlAllowed = allowed;
-      if (!allowed) {
-        control(false);
-      }
+    onControlChange: (next) => {
+      control = next;
       render();
     },
-    onDisplaysChange: (displays: DisplayInfo[]) => {
-      screenShared = displays.length > 0;
-      if (!screenShared) {
-        control(false);
-      }
+    onDisplaysChange: (displays) => {
       displaySelect.replaceChildren(...displays.map((d) => new Option(`${d.name}, ${d.width} × ${d.height}`, d.id, false, d.selected)));
       displaySelect.hidden = displays.length < 2;
-      render();
-    },
-    onRejected: (reason) => {
-      rejection = reason;
-      control(false);
     },
   });
 
-  controlButton.addEventListener("click", () => control(!controlling));
+  controlButton.addEventListener("click", () => viewer.setControl(!control.active));
   canvas.addEventListener("focus", render);
   canvas.addEventListener("blur", render);
   displaySelect.addEventListener("change", () => viewer.selectDisplay(displaySelect.value));
@@ -114,22 +77,19 @@ export function startWatchPage(invite: Invite): void {
   fullscreenButton.addEventListener("click", () => void element("stage").requestFullscreen());
 
   window.setInterval(() => {
-    const size = renderer.getLastFrameSize();
-    element("stats").textContent = size && !message() ? `${size.width} × ${size.height}, ${renderer.getFps()} fps` : "";
+    const stats = viewer.getStats();
+    element("stats").textContent = stats && !message() ? `${stats.width} × ${stats.height}, ${stats.fps} fps` : "";
   }, 1000);
   window.setInterval(() => {
     console.info("viewer latency telemetry", {
       sessionId: invite.sessionId,
       role: "viewer",
-      framesDropped: renderer.getDroppedFrames(),
-      latency: renderer.getLatencySnapshot(),
+      framesDropped: viewer.getStats()?.framesDropped ?? 0,
+      latency: viewer.getStats()?.latency,
     });
   }, 5000);
 
-  window.addEventListener("beforeunload", () => {
-    stopInputCapture(capture);
-    viewer.disconnect();
-  });
+  window.addEventListener("beforeunload", () => viewer.disconnect());
 
   document.title = "Shared screen";
   element("watch").hidden = false;

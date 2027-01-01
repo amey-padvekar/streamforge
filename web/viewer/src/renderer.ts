@@ -1,4 +1,4 @@
-import type { FrameBlock } from "./protocol";
+import type { FrameBlock } from "./protocol.js";
 
 const FPS_WINDOW_MS = 1000;
 const LATENCY_BUCKETS_MS = [1, 2, 5, 10, 20, 50, 100, 200, 500] as const;

@@ -89,6 +89,8 @@ func (h *WSHandler) HandleSessionWS(w http.ResponseWriter, r *http.Request) {
 
 	s, exists := h.Registry.Get(sessionID)
 	if !exists {
+		// Lets viewers inside other sites see that the session ended. Session IDs are random, so this reveals nothing else.
+		w.Header().Set("Access-Control-Allow-Origin", "*")
 		http.Error(w, "session not found", http.StatusNotFound)
 		return
 	}
