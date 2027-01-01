@@ -16,6 +16,7 @@ import (
 	"streamforge/internal/protocol"
 	"streamforge/internal/server/metrics"
 	"streamforge/internal/server/router"
+	"streamforge/internal/server/rtc"
 	"streamforge/internal/server/session"
 )
 
@@ -38,6 +39,9 @@ type WSHandler struct {
 	ViewerHandler     func(s *session.Session, conn *websocket.Conn, viewerID string, canControl bool)
 	AgentFrameRouter  func(*session.Session, []byte) error
 	ViewerInputRouter func(*session.Session, []byte) error
+
+	// RTC forwards WebRTC video. Agents that offer it are refused when it is nil.
+	RTC *rtc.Hub
 
 	// StaleThreshold is how long a silent connection is kept. Set it before serving.
 	StaleThreshold time.Duration

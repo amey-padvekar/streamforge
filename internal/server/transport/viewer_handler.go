@@ -48,6 +48,10 @@ func (h *WSHandler) handleViewerConnection(s *session.Session, conn *websocket.C
 		_ = s.SetViewerControlRole(viewerID, session.ViewerRoleControlEnabled, "control-token", time.Now())
 		defer h.releaseInput(s)
 	}
+	if h.RTC != nil {
+		h.RTC.ViewerJoined(s, viewerID)
+		defer h.RTC.ViewerLeft(s, viewerID)
+	}
 	_ = s.SetViewerConnectionState(viewerID, session.ConnectionStateAuthenticated, "viewer auth handshake complete")
 	s.TouchViewerLastSeen(viewerID, time.Now())
 
@@ -91,6 +95,20 @@ func (h *WSHandler) handleViewerConnection(s *session.Session, conn *websocket.C
 				if err != nil {
 					metrics.IncTransportErrors(string(session.RoleViewer), "transport")
 					slog.Warn("viewer heartbeat echo failed", "sessionId", s.ID, "role", session.RoleViewer, "viewerId", viewerID, "frameId", int64(header.SequenceID), "packetType", header.PacketType, "queueDepth", len(outbound), "framesDropped", s.DroppedFrames(), "errorCategory", "transport", "error", err)
+					return
+				}
+			case protocol.PacketTypeControl:
+				message, err := protocol.DecodeControl(payload)
+				if err == nil && (message.Type != protocol.ControlRTCAnswer || h.RTC == nil) {
+					err = errors.New("viewers can only send video answers")
+				}
+				if err == nil {
+					err = h.RTC.ViewerAnswer(s, viewerID, message.SDP)
+				}
+				if err != nil {
+					metrics.IncTransportErrors(string(session.RoleViewer), "protocol")
+					slog.Warn("viewer control message rejected", "sessionId", s.ID, "role", session.RoleViewer, "viewerId", viewerID, "errorCategory", "protocol", "error", err)
+					writeProtocolCloseLocked(websocket.CloseUnsupportedData, "invalid control message", "invalid_control_message", err.Error())
 					return
 				}
 			case protocol.PacketTypeInput:

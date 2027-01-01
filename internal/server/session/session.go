@@ -625,6 +625,18 @@ func (s *Session) queueDisplaysLocked(viewerID string, outbound chan []byte) {
 	}
 }
 
+// SendToViewer queues a packet for one viewer. It reports false when the viewer is gone or its queue is full.
+func (s *Session) SendToViewer(viewerID string, packet []byte) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	select {
+	case s.viewerOutbound[viewerID] <- packet: // A missing viewer has a nil queue, which never accepts.
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Session) RemoveViewer(viewerID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

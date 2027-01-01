@@ -17,6 +17,7 @@ import (
 	"streamforge/internal/server/auth"
 	"streamforge/internal/server/metrics"
 	"streamforge/internal/server/router"
+	"streamforge/internal/server/rtc"
 	"streamforge/internal/server/session"
 	"streamforge/internal/server/transport"
 )
@@ -42,6 +43,11 @@ func newIntegrationHarness(t *testing.T) *integrationHarness {
 
 	sessionHandler := router.NewSessionHandler(registry)
 	wsHandler := transport.NewWSHandler(registry)
+	hub, err := rtc.NewHub(rtc.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsHandler.RTC = hub
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/sessions", sessionHandler.HandleSessions)

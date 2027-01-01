@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"streamforge/internal/server/auth"
 	"streamforge/internal/server/metrics"
 	"streamforge/internal/server/router"
+	"streamforge/internal/server/rtc"
 	"streamforge/internal/server/session"
 	"streamforge/internal/server/transport"
 )
@@ -37,6 +39,21 @@ func main() {
 	metrics.SetDefault(prometheusMetrics)
 	sessionHandler := router.NewSessionHandler(registry)
 	wsHandler := transport.NewWSHandler(registry)
+	udpPort := 0
+	if raw := strings.TrimSpace(os.Getenv("RTC_UDP_PORT")); raw != "" {
+		port, err := strconv.ParseUint(raw, 10, 16)
+		if err != nil {
+			logger.Error("RTC_UDP_PORT is not a port number", "value", raw)
+			os.Exit(1)
+		}
+		udpPort = int(port)
+	}
+	hub, err := rtc.NewHub(rtc.Config{UDPPort: udpPort, PublicIP: strings.TrimSpace(os.Getenv("RTC_PUBLIC_IP"))})
+	if err != nil {
+		logger.Error("starting WebRTC failed", "error", err)
+		os.Exit(1)
+	}
+	wsHandler.RTC = hub
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/healthz", func(writer http.ResponseWriter, _ *http.Request) {

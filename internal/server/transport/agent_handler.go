@@ -61,6 +61,9 @@ func (h *WSHandler) handleAgentConnection(s *session.Session, conn *websocket.Co
 	defer func() {
 		s.ClearAgentInputQueue(inputQueue)
 		s.DetachAgent(conn)
+		if h.RTC != nil {
+			h.RTC.AgentLeft(s)
+		}
 		_ = s.SetAgentConnectionState(session.ConnectionStateDisconnected, "agent websocket closed")
 		slog.Info("agent disconnected", "sessionId", s.ID, "role", session.RoleAgent)
 		_ = conn.Close()
@@ -126,12 +129,24 @@ func (h *WSHandler) handleAgentConnection(s *session.Session, conn *websocket.Co
 				s.SetDisplays(packet)
 				continue
 			}
+			if err == nil && message.Type == protocol.ControlRTCOffer && h.RTC != nil {
+				if err := h.RTC.AgentOffer(s, message.SDP); err != nil {
+					slog.Warn("agent video offer rejected", "sessionId", s.ID, "role", session.RoleAgent, "errorCategory", "protocol", "error", err)
+					writeMu.Lock()
+					sendErrorResponse(conn, "rtc_offer_rejected", "the video offer could not be used")
+					writeMu.Unlock()
+					closeWithProtocolError(conn, websocket.CloseUnsupportedData, "invalid video offer")
+					return
+				}
+				_ = s.SetAgentConnectionState(session.ConnectionStateStreaming, "agent video offered")
+				continue
+			}
 		}
 
 		if header.PacketType != protocol.PacketTypeFrame && header.PacketType != protocol.PacketTypeFrameUpdate {
 			metrics.IncTransportErrors(string(session.RoleAgent), "protocol")
 			slog.Warn("agent packet rejected", "sessionId", s.ID, "role", session.RoleAgent, "frameId", int64(header.SequenceID), "packetType", header.PacketType, "queueDepth", 0, "framesDropped", s.DroppedFrames(), "errorCategory", "protocol", "reason", "unsupported_agent_packet")
-			sendErrorResponse(conn, "unsupported_agent_packet", "expected FRAME, FRAME_UPDATE, HEARTBEAT or display list packet")
+			sendErrorResponse(conn, "unsupported_agent_packet", "expected FRAME, FRAME_UPDATE, HEARTBEAT, display list or video offer packet")
 			closeWithProtocolError(conn, websocket.CloseUnsupportedData, "unsupported packet type")
 			return
 		}

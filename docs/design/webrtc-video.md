@@ -1,0 +1,28 @@
+# WebRTC video and the Rust agent
+
+## Goal
+
+Replace JPEG images with hardware-encoded H.264 over WebRTC, sent by a new Rust agent. macOS comes first. The Go agent and its JPEG path stay for Windows until the Rust agent supports it.
+
+## Flow
+
+1. The agent logs in over the existing WebSocket and sends an `rtc-offer` CONTROL message. The server answers.
+2. The server forwards the agent's RTP packets to every viewer without decoding them. Each viewer gets its own connection, offered by the server over that viewer's WebSocket.
+3. Input, display lists and release messages stay on the WebSocket.
+
+SDP messages contain all ICE candidates, so there are no separate candidate messages.
+
+## Keeping the picture current
+
+- A viewer that loses data asks for a key frame (RTCP PLI). The server passes this to the agent as a `keyframe` message, at most twice a second for the whole session.
+- Viewers report how much bandwidth they have (RTCP REMB). The server sends the lowest value to the agent as a `bitrate` message. One encoding serves everyone, so the slowest viewer sets the quality. The agent never goes below 500 kbit/s.
+- macOS only delivers changed screens. The agent keeps the last one, so it can send a key frame while nothing moves.
+- When an agent reconnects, every viewer gets a new offer.
+
+## Codec
+
+H.264 constrained baseline, because every browser decodes it. High profile would compress better but Firefox does not offer it everywhere.
+
+## Network
+
+The server uses a random UDP port per connection. `RTC_UDP_PORT` puts everything on one port and `RTC_PUBLIC_IP` is announced instead of private addresses, which servers behind NAT and in containers need. There is no TURN support, so networks that block UDP cannot watch.

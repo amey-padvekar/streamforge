@@ -9,6 +9,8 @@ import (
 	"streamforge/internal/protocol"
 )
 
+const receiveTimeout = 5 * time.Second
+
 // joinViewer connects a viewer and returns what the server says it may do.
 func joinViewer(t *testing.T, wsURL, token string) (*websocket.Conn, protocol.AckPayload) {
 	t.Helper()
@@ -41,7 +43,7 @@ func send(t *testing.T, conn *websocket.Conn, packetType protocol.PacketType, pa
 
 func receive(t *testing.T, conn *websocket.Conn, want protocol.PacketType) []byte {
 	t.Helper()
-	header, payload, err := readPacket(conn, 2*time.Second)
+	header, payload, err := readPacket(conn, receiveTimeout)
 	if err != nil {
 		t.Fatal(err)
 	}

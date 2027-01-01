@@ -13,12 +13,22 @@ const (
 	ControlDisplays ControlType = "displays"
 	// ControlReleaseInput tells the agent to release every held key and button.
 	ControlReleaseInput ControlType = "release-input"
+	// ControlRTCOffer and ControlRTCAnswer set up a WebRTC connection. The agent
+	// offers to the server, and the server offers to each viewer.
+	ControlRTCOffer  ControlType = "rtc-offer"
+	ControlRTCAnswer ControlType = "rtc-answer"
+	// ControlKeyframe asks the agent for a picture that does not depend on earlier ones.
+	ControlKeyframe ControlType = "keyframe"
+	// ControlBitrate tells the agent how much video the slowest viewer can receive.
+	ControlBitrate ControlType = "bitrate"
 )
 
 // ControlMessage is the JSON payload of a CONTROL packet.
 type ControlMessage struct {
-	Type     ControlType   `json:"type"`
-	Displays []DisplayInfo `json:"displays,omitempty"`
+	Type          ControlType   `json:"type"`
+	Displays      []DisplayInfo `json:"displays,omitempty"`
+	SDP           string        `json:"sdp,omitempty"`
+	BitsPerSecond uint64        `json:"bitsPerSecond,omitempty"`
 }
 
 // DisplayInfo describes one display a viewer can switch to.
@@ -39,7 +49,9 @@ func DecodeControl(payload []byte) (ControlMessage, error) {
 	if err := json.Unmarshal(payload, &m); err != nil {
 		return ControlMessage{}, fmt.Errorf("invalid CONTROL payload: %w", err)
 	}
-	if m.Type != ControlDisplays && m.Type != ControlReleaseInput {
+	switch m.Type {
+	case ControlDisplays, ControlReleaseInput, ControlRTCOffer, ControlRTCAnswer, ControlKeyframe, ControlBitrate:
+	default:
 		return ControlMessage{}, fmt.Errorf("unknown CONTROL type %q", m.Type)
 	}
 	for _, display := range m.Displays {
