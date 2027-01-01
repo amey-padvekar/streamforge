@@ -103,7 +103,7 @@ func (h *WSHandler) handleViewerConnection(s *session.Session, conn *websocket.C
 					err = errors.New("viewers can only send video answers")
 				}
 				if err == nil {
-					err = h.RTC.ViewerAnswer(s, viewerID, message.SDP)
+					err = h.RTC.ViewerAnswer(s, viewerID, message)
 				}
 				if err != nil {
 					metrics.IncTransportErrors(string(session.RoleViewer), "protocol")

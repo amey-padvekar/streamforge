@@ -177,7 +177,26 @@ small,
   margin-bottom: 1.5rem;
 }
 
-.host input:not([type="checkbox"]),
+fieldset {
+  margin: 2rem 0;
+  padding: 0;
+  border: 0;
+}
+
+legend {
+  padding: 0;
+  font-weight: 600;
+}
+
+fieldset .choice {
+  margin: 0.75rem 0;
+}
+
+.choice:has(:disabled) {
+  cursor: not-allowed;
+}
+
+.host input:not([type="checkbox"], [type="radio"]),
 .host textarea {
   width: 100%;
   min-height: 2.75rem;

@@ -40,11 +40,13 @@ var codec = webrtc.RTPCodecParameters{
 type Config struct {
 	UDPPort  int    // All connections share it. 0 picks a random port for each.
 	PublicIP string // Announced instead of this computer's own addresses.
+	STUNPort int    // Told to both sides of private sessions. 0 when ServeSTUN is not running.
 }
 
 // Hub holds the video of every session.
 type Hub struct {
-	api *webrtc.API
+	api      *webrtc.API
+	stunPort int
 
 	mu    sync.Mutex
 	rooms map[*session.Session]*room
@@ -91,8 +93,9 @@ func NewHub(config Config) (*Hub, error) {
 		settings.SetICEUDPMux(mux)
 	}
 	return &Hub{
-		api:   webrtc.NewAPI(webrtc.WithMediaEngine(media), webrtc.WithInterceptorRegistry(interceptors), webrtc.WithSettingEngine(settings)),
-		rooms: make(map[*session.Session]*room),
+		api:      webrtc.NewAPI(webrtc.WithMediaEngine(media), webrtc.WithInterceptorRegistry(interceptors), webrtc.WithSettingEngine(settings)),
+		stunPort: config.STUNPort,
+		rooms:    make(map[*session.Session]*room),
 	}, nil
 }
 
@@ -148,6 +151,10 @@ func (h *Hub) AgentLeft(s *session.Session) {
 
 // ViewerJoined offers the viewer the session's video, now or when it starts.
 func (h *Hub) ViewerJoined(s *session.Session, viewerID string) {
+	if s.Private {
+		h.introduce(s, viewerID)
+		return
+	}
 	h.mu.Lock()
 	r := h.room(s)
 	r.viewers[viewerID] = &viewer{}
@@ -160,6 +167,10 @@ func (h *Hub) ViewerJoined(s *session.Session, viewerID string) {
 
 // ViewerLeft closes the viewer's connection.
 func (h *Hub) ViewerLeft(s *session.Session, viewerID string) {
+	if s.Private {
+		toAgent(s, protocol.ControlMessage{Type: protocol.ControlViewerLeft, ViewerID: viewerID})
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	r, ok := h.rooms[s]
@@ -173,7 +184,11 @@ func (h *Hub) ViewerLeft(s *session.Session, viewerID string) {
 }
 
 // ViewerAnswer completes the connection that offer started.
-func (h *Hub) ViewerAnswer(s *session.Session, viewerID, sdp string) error {
+func (h *Hub) ViewerAnswer(s *session.Session, viewerID string, answer protocol.ControlMessage) error {
+	if s.Private {
+		toAgent(s, protocol.ControlMessage{Type: protocol.ControlRTCAnswer, ViewerID: viewerID, SDP: answer.SDP, Proofs: answer.Proofs})
+		return nil
+	}
 	h.mu.Lock()
 	var pc *webrtc.PeerConnection
 	if r, ok := h.rooms[s]; ok && r.viewers[viewerID] != nil {
@@ -186,7 +201,7 @@ func (h *Hub) ViewerAnswer(s *session.Session, viewerID, sdp string) error {
 	if pc.SignalingState() != webrtc.SignalingStateHaveLocalOffer {
 		return errors.New("no offer is waiting for an answer")
 	}
-	return pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: sdp})
+	return pc.SetRemoteDescription(webrtc.SessionDescription{Type: webrtc.SDPTypeAnswer, SDP: answer.SDP})
 }
 
 // forward copies the agent's packets to all viewers until the agent stops.

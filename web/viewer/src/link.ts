@@ -2,19 +2,21 @@
 export interface Invite {
   sessionId: string;
   token: string;
+  /** Only in private sessions. */
+  key?: string;
 }
 
 /**
  * The invite goes after the "#", which browsers never send to servers, so it stays out of logs.
  */
-export function shareLink(origin: string, { sessionId, token }: Invite): string {
-  return `${origin}/#${sessionId}.${token}`;
+export function shareLink(origin: string, { sessionId, token, key }: Invite): string {
+  return `${origin}/#${sessionId}.${token}${key ? `.${key}` : ""}`;
 }
 
 /** Reads the invite from a page address, or returns null if it has none. */
 export function parseInvite(hash: string): Invite | null {
-  const match = /^#([0-9a-f]+)\.([0-9a-f]+)$/i.exec(hash);
-  return match ? { sessionId: match[1], token: match[2] } : null;
+  const match = /^#([0-9a-f]+)\.([0-9a-f]+)(?:\.([0-9a-f]+))?$/i.exec(hash);
+  return match ? { sessionId: match[1], token: match[2], ...(match[3] && { key: match[3] }) } : null;
 }
 
 export function isOnlyThisComputer(hostname: string): boolean {
@@ -24,11 +26,14 @@ export function isOnlyThisComputer(hostname: string): boolean {
 export type System = "mac" | "windows";
 
 /** The command that shares the screen, to run in the project folder. */
-export function shareCommand(system: System, origin: string, sessionId: string, agentToken: string, allowInput: boolean): string {
+export function shareCommand(
+  system: System, origin: string, sessionId: string, agentToken: string, allowInput: boolean, key?: string,
+): string {
   const settings: Array<[string, string]> = [
     ["SERVER_URL", origin],
     ["SESSION_ID", sessionId],
     ["AGENT_TOKEN", agentToken],
+    ...(key ? [["SESSION_KEY", key] as [string, string]] : []),
     ...(allowInput ? [["ALLOW_INPUT", "true"] as [string, string]] : []),
   ];
   return system === "mac"

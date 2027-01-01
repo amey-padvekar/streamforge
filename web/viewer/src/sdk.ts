@@ -6,6 +6,7 @@ import { Renderer, type RendererLatencySnapshot } from "./renderer.js";
 import { Viewer as Connection, type ViewerConnectionState } from "./viewer.js";
 
 export type { DisplayInfo };
+export { deriveWatchKey, newKey } from "./private.js";
 
 /**
  * - `connecting`: first attempt to reach the server.
@@ -16,7 +17,19 @@ export type { DisplayInfo };
  */
 export type ViewerStatus = "connecting" | "waiting" | "live" | "reconnecting" | "ended";
 
-export type EndReason = "token_expired" | "auth_rejected" | "session_not_found";
+/**
+ * Private sessions add three:
+ * - `verification_failed`: the other side did not prove that it knows the key.
+ * - `no_direct_connection`: the networks do not let the two computers connect directly.
+ * - `insecure_page`: browsers only verify on pages served over HTTPS or from localhost.
+ */
+export type EndReason =
+  | "token_expired"
+  | "auth_rejected"
+  | "session_not_found"
+  | "verification_failed"
+  | "no_direct_connection"
+  | "insecure_page";
 
 export interface ControlState {
   /** The token permits control. */
@@ -39,6 +52,11 @@ export interface ViewerOptions {
   sessionId: string;
   /** The session's viewerToken to watch, or its controlToken to also control. */
   token: string;
+  /**
+   * Set for a private session: the key given to the agent as SESSION_KEY, or its `deriveWatchKey` for people who may
+   * only watch. Never send it to the StreamForge server.
+   */
+  key?: string;
   canvas: HTMLCanvasElement;
   /** `reason` is set when the server ended it, and not after `disconnect()`. */
   onStatusChange?: (status: ViewerStatus, reason?: EndReason) => void;
@@ -64,6 +82,7 @@ export class Viewer {
       serverUrl: options.serverUrl,
       sessionId: options.sessionId,
       viewerToken: options.token,
+      key: options.key,
       renderer: this.renderer,
       onStateChange: (state) => {
         this.connectionState = state;

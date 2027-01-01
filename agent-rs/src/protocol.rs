@@ -71,11 +71,32 @@ pub enum Control {
         displays: Vec<Display>,
     },
     ReleaseInput,
+    #[serde(rename_all = "camelCase")]
     RtcOffer {
         sdp: String,
+        /// Set in private sessions, where each viewer gets its own offer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        viewer_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        proofs: Vec<String>,
     },
+    #[serde(rename_all = "camelCase")]
     RtcAnswer {
         sdp: String,
+        #[serde(default)]
+        viewer_id: Option<String>,
+        #[serde(default)]
+        proofs: Vec<String>,
+    },
+    #[serde(rename_all = "camelCase")]
+    ViewerJoined {
+        viewer_id: String,
+        #[serde(default)]
+        stun_port: u16,
+    },
+    #[serde(rename_all = "camelCase")]
+    ViewerLeft {
+        viewer_id: String,
     },
     Keyframe,
     #[serde(rename_all = "camelCase")]
@@ -208,7 +229,29 @@ mod tests {
             (Control::Keyframe, r#"{"type":"keyframe"}"#),
             (Control::ReleaseInput, r#"{"type":"release-input"}"#),
             (Control::Bitrate { bits_per_second: 5 }, r#"{"type":"bitrate","bitsPerSecond":5}"#),
-            (Control::RtcOffer { sdp: "v=0".into() }, r#"{"type":"rtc-offer","sdp":"v=0"}"#),
+            (
+                Control::RtcOffer {
+                    sdp: "v=0".into(),
+                    viewer_id: None,
+                    proofs: vec![],
+                },
+                r#"{"type":"rtc-offer","sdp":"v=0"}"#,
+            ),
+            (
+                Control::RtcOffer {
+                    sdp: "v=0".into(),
+                    viewer_id: Some("viewer-1".into()),
+                    proofs: vec!["a".into()],
+                },
+                r#"{"type":"rtc-offer","sdp":"v=0","viewerId":"viewer-1","proofs":["a"]}"#,
+            ),
+            (
+                Control::ViewerJoined {
+                    viewer_id: "viewer-1".into(),
+                    stun_port: 3478,
+                },
+                r#"{"type":"viewer-joined","viewerId":"viewer-1","stunPort":3478}"#,
+            ),
         ] {
             assert_eq!(serde_json::to_string(&message).unwrap(), json);
             assert_eq!(serde_json::from_str::<Control>(json).unwrap(), message);

@@ -41,6 +41,9 @@ func (h *WSHandler) handleAgentConnection(s *session.Session, conn *websocket.Co
 
 	inputQueue := make(chan []byte, agentInputQueueSize)
 	s.SetAgentInputQueue(inputQueue)
+	if h.RTC != nil {
+		h.RTC.AgentJoined(s)
+	}
 	var writeMu sync.Mutex
 
 	go func() {
@@ -124,6 +127,22 @@ func (h *WSHandler) handleAgentConnection(s *session.Session, conn *websocket.Co
 				return
 			}
 			writeMu.Unlock()
+			continue
+		}
+
+		if s.Private {
+			message, err := protocol.DecodeControl(payload)
+			if header.PacketType != protocol.PacketTypeControl || err != nil || message.Type != protocol.ControlRTCOffer || message.ViewerID == "" || h.RTC == nil {
+				metrics.IncTransportErrors(string(session.RoleAgent), "protocol")
+				slog.Warn("agent packet rejected", "sessionId", s.ID, "role", session.RoleAgent, "packetType", header.PacketType, "errorCategory", "protocol", "reason", "private_session")
+				writeMu.Lock()
+				sendErrorResponse(conn, "private_session", "start the agent with this session's SESSION_KEY")
+				writeMu.Unlock()
+				closeWithProtocolError(conn, websocket.ClosePolicyViolation, "private session")
+				return
+			}
+			h.RTC.PassOffer(s, message)
+			_ = s.SetAgentConnectionState(session.ConnectionStateStreaming, "agent offered a direct connection")
 			continue
 		}
 

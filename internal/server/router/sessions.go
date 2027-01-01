@@ -2,6 +2,8 @@ package router
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
 	"time"
@@ -81,15 +83,28 @@ func (h *SessionHandler) HandleSessionMetrics(w http.ResponseWriter, r *http.Req
 }
 
 func (h *SessionHandler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
-	s := h.Registry.Create()
+	var options struct {
+		Private bool `json:"private"`
+	}
+	// The body is optional.
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&options); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "the body must be JSON", http.StatusBadRequest)
+		return
+	}
+	create := h.Registry.Create
+	if options.Private {
+		create = h.Registry.CreatePrivate
+	}
+	s := create()
 	_, expiresAt := s.TokenMetadata()
 
-	writeJSON(w, http.StatusCreated, map[string]string{
+	writeJSON(w, http.StatusCreated, map[string]any{
 		"sessionId":    s.ID,
 		"agentToken":   s.AgentToken,
 		"viewerToken":  s.ViewerToken,
 		"controlToken": s.ControlToken,
 		"wsUrl":        websocketURL(r, s.ID),
+		"private":      s.Private,
 		"expiresAt":    expiresAt.UTC().Format(time.RFC3339),
 	})
 }

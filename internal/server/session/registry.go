@@ -30,7 +30,13 @@ func NewRegistry() *Registry {
 	}
 }
 
-func (r *Registry) Create() *Session {
+// Create starts a session whose video goes through the server.
+func (r *Registry) Create() *Session { return r.create(false) }
+
+// CreatePrivate starts a session whose agent and viewers connect directly.
+func (r *Registry) CreatePrivate() *Session { return r.create(true) }
+
+func (r *Registry) create(private bool) *Session {
 	sessionID := generateToken(16)
 	agentToken := generateToken(16)
 	viewerToken := generateToken(16)
@@ -42,6 +48,7 @@ func (r *Registry) Create() *Session {
 		AgentToken:      agentToken,
 		ViewerToken:     viewerToken,
 		ControlToken:    controlToken,
+		Private:         private,
 		TokenIssuedAt:   now,
 		TokenExpiresAt:  now.Add(DefaultTokenTTL),
 		Viewers:         make(map[string]*websocket.Conn),

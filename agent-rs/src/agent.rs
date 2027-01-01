@@ -3,20 +3,19 @@
 use crate::{
     control::Controller,
     mac::{Capture, MacInjector, REFRESH_INTERVAL, SILENCE_LIMIT, Screen, displays},
+    private::{Event, Viewers},
+    proof::{Access, Keys},
     protocol::{self, Control, Display, Input},
-    publish::{Frame, Publisher},
+    publish::{Feedback, Frame, Publisher},
 };
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::{SinkExt, StreamExt};
-use std::{
-    net::{IpAddr, SocketAddr},
-    time::Duration,
-};
+use std::{future::pending, net::SocketAddr, sync::Arc, time::Duration};
 use tokio::{
     net::TcpStream,
     sync::mpsc,
     task::block_in_place,
-    time::{Instant, MissedTickBehavior, interval, sleep, timeout},
+    time::{Instant, Interval, MissedTickBehavior, interval, sleep, timeout},
 };
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 use tracing::{info, warn};
@@ -27,6 +26,7 @@ const STALE_AFTER: Duration = Duration::from_secs(15);
 const DISPLAY_CHECK_INTERVAL: Duration = Duration::from_secs(2);
 const FIRST_RETRY: Duration = Duration::from_millis(500);
 const LAST_RETRY: Duration = Duration::from_secs(8);
+const KEY_FRAME_INTERVAL: Duration = Duration::from_millis(500);
 const FRAME_QUEUE: usize = 8;
 
 const START_BITRATE: u64 = 4_000_000;
@@ -39,6 +39,8 @@ pub struct Settings {
     /// The session's WebSocket address.
     pub url: String,
     pub token: String,
+    /// Set for a private session: viewers connect directly, and the server sees none of it.
+    pub keys: Option<Arc<Keys>>,
 }
 
 /// Connects again whenever the connection is lost. Returns when only a new process can capture the screen.
@@ -69,9 +71,26 @@ async fn session(settings: &Settings, input: &mut Option<Controller<MacInjector>
     sign_in(&mut socket, &settings.token).await?;
     info!("signed in");
 
-    let (mut publisher, offer) = Publisher::new(SocketAddr::new(local_ip(&socket)?, 0)).await?;
-    send(&mut socket, Control::RtcOffer { sdp: offer }.packet()?).await?;
-    let lost = publisher.failed();
+    let (local, server) = addresses(&socket)?;
+    let mut publisher = None; // Sends to the server, except in private sessions.
+    let mut viewers = settings.keys.clone().map(|keys| Viewers::new(keys, local, server));
+    if viewers.is_none() {
+        let (to_server, sdp) = Publisher::new(local).await?;
+        let offer = Control::RtcOffer {
+            sdp,
+            viewer_id: None,
+            proofs: vec![],
+        };
+        send(&mut socket, offer.packet()?).await?;
+        publisher = Some(to_server);
+    }
+    let failed = publisher.as_ref().map(Publisher::failed);
+    let lost = async move {
+        match failed {
+            Some(failed) => failed.await,
+            None => pending().await,
+        }
+    };
     tokio::pin!(lost);
 
     let (frames_in, mut frames) = mpsc::channel::<Frame>(FRAME_QUEUE);
@@ -79,6 +98,7 @@ async fn session(settings: &Settings, input: &mut Option<Controller<MacInjector>
         capture: None,
         shown: None,
         bitrate: START_BITRATE,
+        key_frame: None,
         frames: frames_in,
     };
     let mut screens = vec![];
@@ -108,19 +128,22 @@ async fn session(settings: &Settings, input: &mut Option<Controller<MacInjector>
                 match kind {
                     protocol::HEARTBEAT => {}
                     protocol::ERROR => break Err(anyhow::anyhow!("the server reported {}", protocol::error_text(payload))),
-                    protocol::INPUT => match protocol::input(payload) {
-                        Ok(Input::SelectDisplay { id }) => {
-                            *selected = id.parse().ok();
-                            display_check.reset_immediately();
-                        }
-                        Ok(event) => if let (Some(input), Some(screen)) = (input.as_mut(), &video.shown) {
-                            input.handle(event, screen.area);
-                        },
-                        Err(error) => warn!(%error, "input ignored"),
-                    },
+                    protocol::INPUT if viewers.is_some() => warn!("input from the server ignored in a private session"),
+                    protocol::INPUT => replay(payload, input, selected, &video, &mut display_check),
                     protocol::CONTROL => match serde_json::from_slice(payload) {
-                        Ok(Control::RtcAnswer { sdp }) => if let Err(error) = publisher.accept(sdp).await {
-                            break Err(error.context("using the server's video answer failed"));
+                        Ok(Control::RtcAnswer { sdp, viewer_id, proofs }) => match (&mut publisher, &mut viewers, viewer_id) {
+                            (Some(publisher), ..) => if let Err(error) = publisher.accept(sdp).await {
+                                break Err(error.context("using the server's video answer failed"));
+                            },
+                            (_, Some(viewers), Some(id)) => if let Err(error) = viewers.answer(&id, sdp, &proofs).await {
+                                warn!(viewer = id, error = format!("{error:#}"), "viewer refused");
+                                viewers.leave(&id).await;
+                            },
+                            _ => warn!("unexpected video answer"),
+                        },
+                        Ok(Control::ViewerJoined { viewer_id, stun_port }) => if let Some(viewers) = &mut viewers { viewers.join(viewer_id, stun_port) },
+                        Ok(Control::ViewerLeft { viewer_id }) => if let Some(viewers) = &mut viewers {
+                            drop_viewer(viewers, &viewer_id, input).await;
                         },
                         Ok(Control::Keyframe) => if let Some(capture) = &video.capture { capture.request_key_frame() },
                         Ok(Control::Bitrate { bits_per_second }) => video.set_bitrate(bits_per_second),
@@ -131,10 +154,40 @@ async fn session(settings: &Settings, input: &mut Option<Controller<MacInjector>
                     other => warn!(kind = other, "unexpected packet"),
                 }
             }
-            Some(frame) = frames.recv() => if let Err(error) = publisher.send(&frame).await {
-                warn!(%error, "picture not sent");
-                if let Some(capture) = &video.capture { capture.request_key_frame() }
-            },
+            (id, event) = async { match &mut viewers { Some(viewers) => viewers.next().await, None => pending().await } } => {
+                let Some(viewers) = &mut viewers else { continue };
+                match event {
+                    Event::Prepared(prepared) => if let Some(offer) = viewers.offer(id, *prepared).await
+                        && let Err(error) = send(&mut socket, offer.packet()?).await
+                    {
+                        break Err(error);
+                    },
+                    Event::Open => {
+                        viewers.opened(&id, Control::Displays { displays: screens.clone() }.packet()?).await;
+                        video.request_key_frame();
+                    }
+                    Event::Message(message) => match protocol::parse(&message) {
+                        Ok((protocol::INPUT, payload)) if viewers.access(&id) == Some(Access::Control) => {
+                            replay(payload, input, selected, &video, &mut display_check);
+                        }
+                        Ok((kind, _)) => warn!(viewer = id, kind, "message not allowed"),
+                        Err(error) => warn!(viewer = id, %error, "message ignored"),
+                    },
+                    Event::Feedback(Feedback::KeyFrame) => video.request_key_frame(),
+                    Event::Feedback(Feedback::BitsPerSecond(bits_per_second)) => if let Some(lowest) = viewers.slowest(&id, bits_per_second) {
+                        video.set_bitrate(lowest);
+                    },
+                    Event::Lost => drop_viewer(viewers, &id, input).await,
+                }
+            }
+            Some(frame) = frames.recv() => {
+                let sent = match (&mut publisher, &mut viewers) {
+                    (Some(publisher), _) => publisher.send(&frame).await.inspect_err(|error| warn!(%error, "picture not sent")).is_ok(),
+                    (None, Some(viewers)) => viewers.send(&frame).await,
+                    (None, None) => true,
+                };
+                if let (false, Some(capture)) = (sent, &video.capture) { capture.request_key_frame() }
+            }
             _ = refresh.tick() => if let Some(capture) = &video.capture { capture.refresh() },
             _ = heartbeat.tick() => {
                 if heard.elapsed() > STALE_AFTER {
@@ -161,7 +214,10 @@ async fn session(settings: &Settings, input: &mut Option<Controller<MacInjector>
                 video.show(screen);
                 let list = describe(&now, screen);
                 if list != screens {
-                    if let Err(error) = send(&mut socket, Control::Displays { displays: list.clone() }.packet()?).await {
+                    let packet = Control::Displays { displays: list.clone() }.packet()?;
+                    if let Some(viewers) = &viewers {
+                        viewers.tell_all(&packet).await;
+                    } else if let Err(error) = send(&mut socket, packet).await {
                         break Err(error);
                     }
                     screens = list;
@@ -171,14 +227,52 @@ async fn session(settings: &Settings, input: &mut Option<Controller<MacInjector>
             () = &mut lost => break Err(anyhow::anyhow!("the video connection was lost")),
         }
     };
-    publisher.close().await;
+    if let Some(publisher) = publisher {
+        publisher.close().await;
+    }
+    if let Some(mut viewers) = viewers {
+        viewers.close().await;
+    }
     result
+}
+
+/// Replays one event from a viewer who may control this computer.
+fn replay(
+    payload: &[u8],
+    input: &mut Option<Controller<MacInjector>>,
+    selected: &mut Option<u32>,
+    video: &Video,
+    display_check: &mut Interval,
+) {
+    match protocol::input(payload) {
+        Ok(Input::SelectDisplay { id }) => {
+            *selected = id.parse().ok();
+            display_check.reset_immediately();
+        }
+        Ok(event) => {
+            if let (Some(input), Some(screen)) = (input, &video.shown) {
+                input.handle(event, screen.area);
+            }
+        }
+        Err(error) => warn!(%error, "input ignored"),
+    }
+}
+
+/// Ends a direct connection. Releases what a controlling viewer may still hold down.
+async fn drop_viewer(viewers: &mut Viewers, id: &str, input: &mut Option<Controller<MacInjector>>) {
+    if viewers.leave(id).await == Some(Access::Control)
+        && let Some(input) = input
+    {
+        input.release_all();
+    }
 }
 
 struct Video {
     capture: Option<Capture>,
     shown: Option<Screen>,
     bitrate: u64,
+    /// When a viewer last asked for a key frame and got one.
+    key_frame: Option<Instant>,
     frames: mpsc::Sender<Frame>,
 }
 
@@ -201,6 +295,17 @@ impl Video {
                 self.capture = Some(capture);
             }
             Err(error) => warn!(error = format!("{error:#}"), "screen capture failed"),
+        }
+    }
+
+    /// Key frames are large, so viewers get at most two a second. Browsers ask again until one arrives.
+    fn request_key_frame(&mut self) {
+        if self.key_frame.is_some_and(|last| last.elapsed() < KEY_FRAME_INTERVAL) {
+            return;
+        }
+        if let Some(capture) = &self.capture {
+            capture.request_key_frame();
+            self.key_frame = Some(Instant::now());
         }
     }
 
@@ -263,14 +368,14 @@ async fn send(socket: &mut Socket, packet: Vec<u8>) -> Result<()> {
     Ok(())
 }
 
-/// The address this computer reaches the server from. Video uses the same way.
-fn local_ip(socket: &Socket) -> Result<IpAddr> {
+/// The address this computer reaches the server from, with any port, and the server's. Video uses the same way.
+fn addresses(socket: &Socket) -> Result<(SocketAddr, SocketAddr)> {
     let stream = match socket.get_ref() {
         MaybeTlsStream::Plain(stream) => stream,
         MaybeTlsStream::Rustls(stream) => stream.get_ref().0,
         _ => bail!("unknown connection type"),
     };
-    Ok(stream.local_addr()?.ip())
+    Ok((SocketAddr::new(stream.local_addr()?.ip(), 0), stream.peer_addr()?))
 }
 
 #[cfg(test)]

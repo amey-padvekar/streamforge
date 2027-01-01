@@ -55,6 +55,25 @@ viewer.connect();
 
 Size the canvas with CSS and give it `object-fit: contain`, so that the picture keeps its shape and clicks land where they should.
 
+## Private sessions
+
+In a private session the two computers connect directly, and the StreamForge server cannot see the screen. Use it for one or two viewers. The agent must be the macOS one, and your page must use HTTPS. [ADR-004](../../docs/adr/ADR-004-private-sessions.md) explains what it does and does not protect against.
+
+1. Create the session with the body `{"private": true}`.
+2. Create a key, and do not send it to the StreamForge server:
+
+   ```js
+   import { deriveWatchKey, newKey } from "@streamforge/viewer";
+   const key = newKey();
+   const watchKey = await deriveWatchKey(key);
+   ```
+
+   Both also work in Node 20 or later, if your backend creates the key.
+3. Start the agent with `SESSION_KEY` set to `key`.
+4. Pass `key` to `Viewer` together with `controlToken`, or `watchKey` together with `viewerToken`.
+
+Two computers on different networks need the server's `STUN_PORT` setting. Some networks still block direct connections. Then the viewer ends with `no_direct_connection`; it never switches to sending the screen through the server.
+
 ## API
 
 | Method | Does |
@@ -67,7 +86,7 @@ Size the canvas with CSS and give it `object-fit: contain`, so that the picture 
 
 | Callback | Receives |
 | --- | --- |
-| `onStatusChange(status, reason?)` | `connecting`, `waiting` (nobody shares yet), `live`, `reconnecting` or `ended`. After `ended`, `reason` is `token_expired`, `auth_rejected` or `session_not_found`, or missing if you called `disconnect()`. |
+| `onStatusChange(status, reason?)` | `connecting`, `waiting` (nobody shares yet), `live`, `reconnecting` or `ended`. After `ended`, `reason` is `token_expired`, `auth_rejected`, `session_not_found`, or in private sessions `verification_failed`, `no_direct_connection` or `insecure_page`. It is missing if you called `disconnect()`. |
 | `onControlChange({ allowed, active })` | Whether the token permits control, and whether input is being sent. |
 | `onDisplaysChange(displays)` | The displays to choose from. Empty when no screen is shared. |
 

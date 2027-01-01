@@ -5,6 +5,9 @@ import { type ControlState, type EndReason, Viewer, type ViewerStatus } from "./
 const REJECTIONS: Record<EndReason, [title: string, detail: string]> = {
   token_expired: ["This link has expired", "Ask the person who sent it for a new one."],
   auth_rejected: ["This link does not work", "Check that you copied all of it, or ask for a new one."],
+  verification_failed: ["This private session cannot be verified", "Check that you copied the whole link. If you did, do not use it and ask for a new one."],
+  no_direct_connection: ["These two computers cannot connect directly", "A network in between blocks it. Ask for a group link instead."],
+  insecure_page: ["Private sessions need a secure page", "Open the link with https://."],
   session_not_found: ["This session has ended", "Ask the person who sent the link for a new one."],
 };
 
@@ -53,6 +56,7 @@ export function startWatchPage(invite: Invite): void {
     serverUrl: window.location.origin,
     sessionId: invite.sessionId,
     token: invite.token,
+    key: invite.key,
     canvas,
     onStatusChange: (next, reason) => {
       status = next;
@@ -78,7 +82,7 @@ export function startWatchPage(invite: Invite): void {
 
   window.setInterval(() => {
     const stats = viewer.getStats();
-    element("stats").textContent = stats && !message() ? `${stats.width} × ${stats.height}, ${stats.fps} fps` : "";
+    element("stats").textContent = stats && !message() ? `${stats.width} × ${stats.height}, ${stats.fps} fps${invite.key ? ", private" : ""}` : "";
   }, 1000);
   window.setInterval(() => {
     console.info("viewer latency telemetry", {

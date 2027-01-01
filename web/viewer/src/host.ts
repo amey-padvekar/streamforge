@@ -1,4 +1,5 @@
 import { element } from "./dom";
+import { deriveWatchKey, newKey } from "./private";
 import { isOnlyThisComputer, shareCommand, shareLink, type System } from "./link";
 
 const STORAGE_KEY = "streamforge-share";
@@ -13,12 +14,16 @@ interface Share {
   expiresAt: string;
   allowInput: boolean;
   apiKey: string;
+  /** Only in private sessions. The server never sees them. */
+  key?: string;
+  watchKey?: string;
 }
 
 /** The page where someone creates links to their own screen. */
 export function startHostPage(): void {
   const form = element<HTMLFormElement>("create-form");
   const allowInput = element<HTMLInputElement>("allow-input");
+  const privateMode = element<HTMLInputElement>("mode-private");
   const apiKeyField = element("api-key-field");
   const apiKey = element<HTMLInputElement>("api-key");
   const createButton = element<HTMLButtonElement>("create-button");
@@ -41,9 +46,10 @@ export function startHostPage(): void {
   };
 
   const showCommand = (): void => {
+    element("systems").hidden = Boolean(share?.key);
     systemButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.system === system)));
     if (share) {
-      command.value = shareCommand(system, window.location.origin, share.sessionId, share.agentToken, share.allowInput);
+      command.value = shareCommand(share.key ? "mac" : system, window.location.origin, share.sessionId, share.agentToken, share.allowInput, share.key);
     }
   };
 
@@ -79,8 +85,8 @@ export function startHostPage(): void {
       return;
     }
     const { origin, hostname } = window.location;
-    element<HTMLInputElement>("watch-link").value = shareLink(origin, { sessionId: next.sessionId, token: next.viewerToken });
-    element<HTMLInputElement>("control-link").value = shareLink(origin, { sessionId: next.sessionId, token: next.controlToken });
+    element<HTMLInputElement>("watch-link").value = shareLink(origin, { sessionId: next.sessionId, token: next.viewerToken, key: next.watchKey });
+    element<HTMLInputElement>("control-link").value = shareLink(origin, { sessionId: next.sessionId, token: next.controlToken, key: next.key });
     element("control-row").hidden = !next.allowInput;
     element("local-warning").hidden = !isOnlyThisComputer(hostname);
     element("expires").textContent = new Date(next.expiresAt).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
@@ -93,7 +99,11 @@ export function startHostPage(): void {
     createError.textContent = "";
     try {
       const key = apiKey.value.trim();
-      const response = await fetch("/api/sessions", { method: "POST", headers: authorization(key) });
+      const response = await fetch("/api/sessions", {
+        method: "POST",
+        headers: authorization(key),
+        body: JSON.stringify({ private: privateMode.checked }),
+      });
       if (response.status === 401) {
         createError.textContent = apiKeyField.hidden ? "Enter the API key to create a link." : "That API key is not right.";
         apiKeyField.hidden = false;
@@ -103,7 +113,11 @@ export function startHostPage(): void {
       if (!response.ok) {
         throw new Error(`HTTP ${response.status}`);
       }
-      const created = { ...((await response.json()) as Share), allowInput: allowInput.checked, apiKey: key };
+      const created: Share = { ...((await response.json()) as Share), allowInput: allowInput.checked, apiKey: key };
+      if (privateMode.checked) {
+        created.key = newKey();
+        created.watchKey = await deriveWatchKey(created.key);
+      }
       // Survives a reload, and is gone when the tab closes.
       window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(created));
       show(created);
@@ -148,6 +162,8 @@ export function startHostPage(): void {
     });
   });
 
+  privateMode.disabled = !window.isSecureContext; // Browsers only have the needed cryptography there.
+  element("private-needs-https").hidden = window.isSecureContext;
   element("host").hidden = false;
   const saved = window.sessionStorage.getItem(STORAGE_KEY);
   show(saved ? (JSON.parse(saved) as Share) : null);

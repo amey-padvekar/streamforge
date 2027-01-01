@@ -24,13 +24,14 @@ Works today:
 - hardware-encoded H.264 over WebRTC, 30 fps, with the Rust agent on macOS
 - with the Go agent: changed-block updates, adaptive speed and quality, reconnects, and catch-up for slow viewers
 - remote mouse and keyboard, for viewers with the control token and agents started with `ALLOW_INPUT=true`
+- private sessions: the two computers connect directly and verify each other, so the server cannot see the screen ([how it works](docs/adr/ADR-004-private-sessions.md), macOS agent only)
 - switching between displays
 - a [browser SDK](web/viewer/README.md) to show a shared screen inside another website, with a [working example](examples/helpco)
 - API key, TLS, structured logs and Prometheus metrics
 
 Not tested on real hardware yet: the Windows agent, and switching between two monitors.
 
-Not built: audio, a TURN relay for networks that block UDP, and the Rust agent for Windows.
+Not built: audio, a TURN relay for networks that block UDP or direct connections, and the Rust agent for Windows.
 
 ## Quick start
 

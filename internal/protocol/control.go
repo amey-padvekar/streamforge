@@ -21,6 +21,10 @@ const (
 	ControlKeyframe ControlType = "keyframe"
 	// ControlBitrate tells the agent how much video the slowest viewer can receive.
 	ControlBitrate ControlType = "bitrate"
+	// ControlViewerJoined and ControlViewerLeft tell the agent of a private session whom to
+	// connect to. There the offers and answers go between agent and viewer, and the server only passes them on.
+	ControlViewerJoined ControlType = "viewer-joined"
+	ControlViewerLeft   ControlType = "viewer-left"
 )
 
 // ControlMessage is the JSON payload of a CONTROL packet.
@@ -29,6 +33,11 @@ type ControlMessage struct {
 	Displays      []DisplayInfo `json:"displays,omitempty"`
 	SDP           string        `json:"sdp,omitempty"`
 	BitsPerSecond uint64        `json:"bitsPerSecond,omitempty"`
+
+	// Only in private sessions:
+	ViewerID string   `json:"viewerId,omitempty"`
+	Proofs   []string `json:"proofs,omitempty"`   // Show that the sender of an offer or answer knows the session's key.
+	STUNPort int      `json:"stunPort,omitempty"` // Where this server tells clients their public address.
 }
 
 // DisplayInfo describes one display a viewer can switch to.
@@ -50,7 +59,7 @@ func DecodeControl(payload []byte) (ControlMessage, error) {
 		return ControlMessage{}, fmt.Errorf("invalid CONTROL payload: %w", err)
 	}
 	switch m.Type {
-	case ControlDisplays, ControlReleaseInput, ControlRTCOffer, ControlRTCAnswer, ControlKeyframe, ControlBitrate:
+	case ControlDisplays, ControlReleaseInput, ControlRTCOffer, ControlRTCAnswer, ControlKeyframe, ControlBitrate, ControlViewerJoined, ControlViewerLeft:
 	default:
 		return ControlMessage{}, fmt.Errorf("unknown CONTROL type %q", m.Type)
 	}

@@ -8,13 +8,15 @@ mod control;
 mod h264;
 mod keys;
 mod mac;
+mod private;
+mod proof;
 mod protocol;
 mod publish;
 
 use anyhow::{Context, Result, ensure};
 use control::Controller;
 use mac::MacInjector;
-use std::{env, io::stderr, os::unix::process::CommandExt, process::Command};
+use std::{env, io::stderr, os::unix::process::CommandExt, process::Command, sync::Arc};
 use tokio::signal::unix::{SignalKind, signal};
 
 #[tokio::main]
@@ -24,6 +26,11 @@ async fn main() -> Result<()> {
     let settings = agent::Settings {
         url: session_url(&setting("SERVER_URL")?, &setting("SESSION_ID")?)?,
         token: setting("AGENT_TOKEN")?,
+        keys: env::var("SESSION_KEY")
+            .ok()
+            .map(|key| proof::Keys::from_hex(&key))
+            .transpose()?
+            .map(Arc::new),
     };
     let mut input = None;
     if env::var("ALLOW_INPUT").is_ok_and(|v| v == "true") {

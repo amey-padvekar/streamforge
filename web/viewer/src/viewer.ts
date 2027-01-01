@@ -22,8 +22,9 @@ import {
   PACKET_TYPE_HEARTBEAT,
   PROTOCOL_HEADER_SIZE,
 } from "./protocol";
+import { proveAnswer, verifyOffer } from "./private";
 import { Renderer } from "./renderer";
-import { VideoReceiver } from "./video";
+import { type DirectOptions, VideoReceiver } from "./video";
 
 const BASE_RECONNECT_DELAY_MS = 500;
 const MAX_RECONNECT_DELAY_MS = 8000;
@@ -52,6 +53,8 @@ export interface ViewerOptions {
   serverUrl: string;
   sessionId: string;
   viewerToken: string;
+  /** Set for a private session: then the viewer talks to nobody but an agent that proves it knows this key. */
+  key?: string;
   renderer: Renderer;
   onStateChange?: (state: ViewerConnectionState) => void;
   onControlAllowedChange?: (allowed: boolean) => void;
@@ -64,6 +67,7 @@ export class Viewer {
   private readonly serverUrl: string;
   private readonly sessionId: string;
   private readonly viewerToken: string;
+  private readonly key?: string;
   private readonly renderer: Renderer;
 
   private socket: WebSocket | null = null;
@@ -87,6 +91,7 @@ export class Viewer {
   private readonly onRejected?: (reason: string) => void;
   private ready = false;
   private video: VideoReceiver | null = null;
+  private channel: RTCDataChannel | null = null; // To the agent, in private sessions.
 
   private logFields(overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> {
     return {
@@ -105,6 +110,7 @@ export class Viewer {
     this.serverUrl = options.serverUrl;
     this.sessionId = options.sessionId;
     this.viewerToken = options.viewerToken;
+    this.key = options.key;
     this.renderer = options.renderer;
     this.stateChangeHandler = options.onStateChange;
     this.onControlAllowedChange = options.onControlAllowedChange;
@@ -119,7 +125,7 @@ export class Viewer {
   }
 
   enqueueInput(input: InputEnvelope): void {
-    if (!this.ready || !this.canControl) {
+    if (!this.ready || !this.canControl || (this.key && !this.channel)) {
       return;
     }
 
@@ -359,9 +365,18 @@ export class Viewer {
       if (packetType === PACKET_TYPE_CONTROL) {
         const message = decodeControl(new Uint8Array(buffer, PROTOCOL_HEADER_SIZE));
         if (message?.type === "displays") {
-          this.onDisplaysChange?.(message.displays ?? []);
+          if (!this.key) {
+            this.onDisplaysChange?.(message.displays ?? []);
+          } else if (!message.displays?.length) {
+            this.stopVideo(); // The agent left. Everything else about displays comes from the agent itself.
+            this.onDisplaysChange?.([]);
+          }
         } else if (message?.type === "rtc-offer") {
-          void this.startVideo(message.sdp);
+          if (this.key || message.proofs) {
+            void this.startDirectVideo(message.sdp, message.proofs, message.stunPort);
+          } else {
+            void this.startVideo(message.sdp);
+          }
         }
         return;
       }
@@ -380,6 +395,11 @@ export class Viewer {
         return;
       }
 
+      if (this.key) {
+        this.reject("verification_failed"); // Private pictures never come from the server.
+        return;
+      }
+
       this.setState("streaming");
       if (packetType === PACKET_TYPE_FRAME) {
         this.enqueueFrame(buffer);
@@ -389,18 +409,66 @@ export class Viewer {
     }
   }
 
-  private async startVideo(offer: string): Promise<void> {
+  private async startDirectVideo(offer: string, proofs: string[] | undefined, stunPort: number | undefined): Promise<void> {
+    const { key, socket } = this;
+    if (key && !crypto.subtle) {
+      this.reject("insecure_page");
+      return;
+    }
+    const verified = key !== undefined && (await verifyOffer(key, offer, proofs));
+    if (socket !== this.socket) {
+      return;
+    }
+    if (!verified) {
+      this.reject("verification_failed");
+      return;
+    }
+    let connected = false;
+    await this.startVideo(offer, (answer) => proveAnswer(key, offer, answer), {
+      iceServers: stunPort ? [{ urls: `stun:${new URL(this.buildSessionUrl()).hostname}:${stunPort}` }] : [],
+      onChannel: (channel) => {
+        channel.binaryType = "arraybuffer";
+        channel.onmessage = ({ data }) => this.handleAgentMessage(data as ArrayBuffer);
+        this.channel = channel;
+      },
+      onStateChange: (state) => {
+        connected ||= state === "connected";
+        if (state !== "failed" || socket !== this.socket) {
+          return;
+        }
+        if (connected) {
+          socket?.close(); // Joining again gets a new offer.
+        } else {
+          this.reject("no_direct_connection");
+        }
+      },
+    });
+  }
+
+  private handleAgentMessage(buffer: ArrayBuffer): void {
+    if (buffer.byteLength < PROTOCOL_HEADER_SIZE || new DataView(buffer).getUint8(1) !== PACKET_TYPE_CONTROL) {
+      console.warn("ignoring unsupported message from the agent", this.logFields({ errorCategory: "protocol" }));
+      return;
+    }
+    const message = decodeControl(new Uint8Array(buffer, PROTOCOL_HEADER_SIZE));
+    if (message?.type === "displays") {
+      this.onDisplaysChange?.(message.displays ?? []);
+    }
+  }
+
+  private async startVideo(offer: string, prove?: (answer: string) => Promise<string>, direct?: DirectOptions): Promise<void> {
     this.stopVideo();
     const socket = this.socket;
     const video = new VideoReceiver(this.renderer, () => {
       this.reconnectAttempt = 0;
       this.setState("streaming");
-    });
+    }, direct);
     this.video = video;
     try {
       const answer = await video.answer(offer);
+      const proof = await prove?.(answer);
       if (video === this.video) {
-        socket?.send(encodeRtcAnswer(answer).buffer as ArrayBuffer);
+        socket?.send(encodeRtcAnswer(answer, proof).buffer as ArrayBuffer);
       }
     } catch (error) {
       if (video === this.video) {
@@ -413,6 +481,7 @@ export class Viewer {
   private stopVideo(): void {
     this.video?.close();
     this.video = null;
+    this.channel = null;
   }
 
   private enqueueFrame(buffer: ArrayBuffer): void {
@@ -577,7 +646,8 @@ export class Viewer {
   }
 
   private flushInputQueue(): void {
-    if (!this.ready || !this.socket || this.socket.readyState !== WebSocket.OPEN) {
+    const link = this.key ? this.channel : this.socket;
+    if (!this.ready || !link || (link.readyState !== WebSocket.OPEN && link.readyState !== "open")) {
       return;
     }
 
@@ -587,7 +657,7 @@ export class Viewer {
 
       try {
         const packet = encodeInput(input, this.inputSequence);
-        this.socket.send(packet.buffer as ArrayBuffer);
+        link.send(packet.buffer as ArrayBuffer);
         this.inputQueue.shift();
 
         console.info("viewer input sent", this.logFields({

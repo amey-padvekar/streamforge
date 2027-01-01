@@ -263,7 +263,7 @@ export function decodeAuthAck(payload: Uint8Array): { canControl: boolean; viewe
 }
 
 /** The CONTROL messages a viewer can receive. */
-export type ControlMessage = { type: "displays"; displays?: DisplayInfo[] } | { type: "rtc-offer"; sdp: string };
+export type ControlMessage = { type: "displays"; displays?: DisplayInfo[] } | { type: "rtc-offer"; sdp: string; proofs?: string[]; stunPort?: number };
 
 /** Returns the message in a CONTROL payload, or null if it is not JSON. Its type may be one this viewer does not know. */
 export function decodeControl(payload: Uint8Array): ControlMessage | null {
@@ -274,8 +274,9 @@ export function decodeControl(payload: Uint8Array): ControlMessage | null {
   }
 }
 
-export function encodeRtcAnswer(sdp: string): Uint8Array {
-  const payload = textEncoder.encode(JSON.stringify({ type: "rtc-answer", sdp }));
+/** `proof` is set in private sessions. */
+export function encodeRtcAnswer(sdp: string, proof?: string): Uint8Array {
+  const payload = textEncoder.encode(JSON.stringify({ type: "rtc-answer", sdp, proofs: proof && [proof] }));
   const header = encodeHeader({
     version: PROTOCOL_VERSION,
     packetType: PACKET_TYPE_CONTROL,

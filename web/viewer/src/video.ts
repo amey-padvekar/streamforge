@@ -2,12 +2,24 @@ import type { Renderer } from "./renderer";
 
 const GATHER_TIMEOUT_MS = 2000;
 
+/** A connection straight to the agent, for private sessions. */
+export interface DirectOptions {
+  iceServers: RTCIceServer[];
+  onChannel: (channel: RTCDataChannel) => void;
+  onStateChange: (state: RTCPeerConnectionState) => void;
+}
+
 /** Receives the session's WebRTC video and draws it. */
 export class VideoReceiver {
-  private readonly peer = new RTCPeerConnection();
+  private readonly peer: RTCPeerConnection;
   private closed = false;
 
-  constructor(renderer: Renderer, onPicture: () => void) {
+  constructor(renderer: Renderer, onPicture: () => void, direct?: DirectOptions) {
+    this.peer = new RTCPeerConnection(direct && { iceServers: direct.iceServers });
+    if (direct) {
+      this.peer.ondatachannel = ({ channel }) => direct.onChannel(channel);
+      this.peer.onconnectionstatechange = () => direct.onStateChange(this.peer.connectionState);
+    }
     this.peer.ontrack = ({ track, receiver }) => {
       receiver.jitterBufferTarget = 0; // Show pictures at once: a remote desktop needs speed more than smoothness.
       const video = document.createElement("video");
@@ -26,7 +38,7 @@ export class VideoReceiver {
     };
   }
 
-  /** Returns the answer to the server's offer, with this browser's addresses in it. */
+  /** Returns the answer to an offer, with this browser's addresses in it. */
   async answer(offer: string): Promise<string> {
     await this.peer.setRemoteDescription({ type: "offer", sdp: offer });
     await this.peer.setLocalDescription(await this.peer.createAnswer());

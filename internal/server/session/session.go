@@ -2,6 +2,8 @@ package session
 
 import (
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 	"time"
 
@@ -57,6 +59,9 @@ type Session struct {
 	ViewerToken string
 	// ControlToken admits a viewer that may also send input.
 	ControlToken string
+
+	// Private sessions send nothing but introductions through the server.
+	Private bool
 
 	TokenIssuedAt  time.Time
 	TokenExpiresAt time.Time
@@ -623,6 +628,13 @@ func (s *Session) queueDisplaysLocked(viewerID string, outbound chan []byte) {
 		}
 		s.displaysPending[viewerID] = true
 	}
+}
+
+// ViewerIDs lists the connected viewers.
+func (s *Session) ViewerIDs() []string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return slices.Collect(maps.Keys(s.Viewers))
 }
 
 // SendToViewer queues a packet for one viewer. It reports false when the viewer is gone or its queue is full.

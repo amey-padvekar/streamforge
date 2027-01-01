@@ -14,6 +14,24 @@
         <form id="create-form">
           <h1>Share your screen with a link</h1>
           <p class="lead">People open it in a browser and see your screen. They install nothing.</p>
+          <fieldset>
+            <legend>Who is it for?</legend>
+            <label class="choice">
+              <input type="radio" name="mode" id="mode-group" checked />
+              <span>
+                A group
+                <small>The video goes through this server, which passes it on to everyone.</small>
+              </span>
+            </label>
+            <label class="choice">
+              <input type="radio" name="mode" id="mode-private" />
+              <span>
+                One or two people, privately
+                <small>Their computers connect directly to yours, and the server cannot see your screen. Needs a Mac.</small>
+                <small id="private-needs-https" hidden>To use this, open this page with https://.</small>
+              </span>
+            </label>
+          </fieldset>
           <label class="choice">
             <input id="allow-input" type="checkbox" />
             <span>
@@ -36,7 +54,7 @@
             <li>
               <h2>Start sharing</h2>
               <p>Run this in the StreamForge project folder. The first time, macOS asks to allow screen recording.</p>
-              <div class="systems" role="group" aria-label="Your computer">
+              <div id="systems" class="systems" role="group" aria-label="Your computer">
                 <button type="button" data-system="mac">Mac</button>
                 <button type="button" data-system="windows">Windows</button>
               </div>
