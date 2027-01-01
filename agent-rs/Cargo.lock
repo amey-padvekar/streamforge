@@ -1761,7 +1761,9 @@ name = "streamforge-agent"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "async-trait",
  "block2",
+ "bytes",
  "dispatch2",
  "futures-util",
  "objc2",
@@ -1772,6 +1774,8 @@ dependencies = [
  "objc2-foundation",
  "objc2-screen-capture-kit",
  "objc2-video-toolbox",
+ "rand",
+ "rtc",
  "serde",
  "serde_json",
  "tokio",

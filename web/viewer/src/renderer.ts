@@ -197,6 +197,17 @@ export class Renderer {
     }
   }
 
+  /** Draws the current picture of a video. */
+  drawVideo(video: HTMLVideoElement): void {
+    const renderStart = performance.now();
+    this.lastFrameWidth = video.videoWidth;
+    this.lastFrameHeight = video.videoHeight;
+    this.resizeCanvasIfNeeded(video.videoWidth, video.videoHeight);
+    this.ctx.drawImage(video, 0, 0);
+    this.renderLatency.observe(performance.now() - renderStart);
+    this.recordFrameRendered();
+  }
+
   getFps(): number {
     this.pruneOldFrameTimestamps();
     return this.frameTimestamps.length;

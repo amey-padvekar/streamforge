@@ -26,6 +26,17 @@ jobs:
       - run: go vet ./...
       - run: go test -race ./...
 
+  rust-agent:
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: agent-rs
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo fmt --check
+      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo test
+
   viewer:
     runs-on: ubuntu-latest
     defaults:

@@ -262,14 +262,33 @@ export function decodeAuthAck(payload: Uint8Array): { canControl: boolean; viewe
   return { canControl: payload[1] === 1, viewerId: textDecoder.decode(payload.slice(2)) };
 }
 
-/** Returns the display list in a CONTROL payload, or null for anything else. */
-export function decodeDisplays(payload: Uint8Array): DisplayInfo[] | null {
+/** The CONTROL messages a viewer can receive. */
+export type ControlMessage = { type: "displays"; displays?: DisplayInfo[] } | { type: "rtc-offer"; sdp: string };
+
+/** Returns the message in a CONTROL payload, or null if it is not JSON. Its type may be one this viewer does not know. */
+export function decodeControl(payload: Uint8Array): ControlMessage | null {
   try {
-    const message = JSON.parse(textDecoder.decode(payload)) as { type?: string; displays?: DisplayInfo[] };
-    return message.type === "displays" ? (message.displays ?? []) : null;
+    return JSON.parse(textDecoder.decode(payload)) as ControlMessage;
   } catch {
     return null;
   }
+}
+
+export function encodeRtcAnswer(sdp: string): Uint8Array {
+  const payload = textEncoder.encode(JSON.stringify({ type: "rtc-answer", sdp }));
+  const header = encodeHeader({
+    version: PROTOCOL_VERSION,
+    packetType: PACKET_TYPE_CONTROL,
+    flags: 0,
+    reserved: 0,
+    sequenceId: 0,
+    timestampNs: BigInt(Date.now()) * 1000000n,
+    payloadLen: payload.length,
+  });
+  const packet = new Uint8Array(header.length + payload.length);
+  packet.set(header);
+  packet.set(payload, header.length);
+  return packet;
 }
 
 export function mapPointerButton(button: number): number {

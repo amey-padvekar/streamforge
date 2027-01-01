@@ -23,6 +23,10 @@ SDP messages contain all ICE candidates, so there are no separate candidate mess
 
 H.264 constrained baseline, because every browser decodes it. High profile would compress better but Firefox does not offer it everywhere.
 
+Movement looks blurry at low bit rates, and macOS sends no pictures while the screen is still. The agent therefore repeats the last picture ten times within a second after each change, which lets the encoder sharpen it.
+
 ## Network
+
+Link-local addresses are not offered. Each VPN and virtual interface has one, and trying them all delayed connections by seconds.
 
 The server uses a random UDP port per connection. `RTC_UDP_PORT` puts everything on one port and `RTC_PUBLIC_IP` is announced instead of private addresses, which servers behind NAT and in containers need. There is no TURN support, so networks that block UDP cannot watch.

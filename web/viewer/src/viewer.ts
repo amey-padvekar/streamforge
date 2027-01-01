@@ -2,7 +2,7 @@ import {
   type DisplayInfo,
   type InputEnvelope,
   decodeAuthAck,
-  decodeDisplays,
+  decodeControl,
   INPUT_EVENT_MONITOR_SELECT,
   INPUT_EVENT_MOUSE_MOVE,
   extractJpegPayload,
@@ -14,6 +14,7 @@ import {
   encodeAuth,
   encodeHeartbeat,
   encodeInput,
+  encodeRtcAnswer,
   decodeErrorPayload,
   PACKET_TYPE_ACK,
   PACKET_TYPE_CONTROL,
@@ -22,6 +23,7 @@ import {
   PROTOCOL_HEADER_SIZE,
 } from "./protocol";
 import { Renderer } from "./renderer";
+import { VideoReceiver } from "./video";
 
 const BASE_RECONNECT_DELAY_MS = 500;
 const MAX_RECONNECT_DELAY_MS = 8000;
@@ -81,6 +83,7 @@ export class Viewer {
   private readonly onControlAllowedChange?: (allowed: boolean) => void;
   private readonly onDisplaysChange?: (displays: DisplayInfo[]) => void;
   private ready = false;
+  private video: VideoReceiver | null = null;
 
   private logFields(overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> {
     return {
@@ -161,6 +164,7 @@ export class Viewer {
     this.clearReconnectTimer();
     this.clearHeartbeatTimers();
     this.dropAllQueuedInput("disconnect");
+    this.stopVideo();
 
     if (this.socket) {
       this.socket.close();
@@ -191,6 +195,7 @@ export class Viewer {
     this.authed = false;
     this.ready = false;
     this.dropAllQueuedInput(isReconnect ? "reconnect" : "new-connection");
+    this.stopVideo();
     this.setState("connecting");
 
     const socket = new WebSocket(this.buildSessionUrl());
@@ -227,6 +232,7 @@ export class Viewer {
       }
 
       this.socket = null;
+      this.stopVideo();
 
       if (!this.shouldReconnect) {
         this.clearHeartbeatTimers();
@@ -321,9 +327,11 @@ export class Viewer {
       }
 
       if (packetType === PACKET_TYPE_CONTROL) {
-        const displays = decodeDisplays(new Uint8Array(buffer, PROTOCOL_HEADER_SIZE));
-        if (displays) {
-          this.onDisplaysChange?.(displays);
+        const message = decodeControl(new Uint8Array(buffer, PROTOCOL_HEADER_SIZE));
+        if (message?.type === "displays") {
+          this.onDisplaysChange?.(message.displays ?? []);
+        } else if (message?.type === "rtc-offer") {
+          void this.startVideo(message.sdp);
         }
         return;
       }
@@ -349,6 +357,32 @@ export class Viewer {
         this.enqueueUpdate(buffer);
       }
     }
+  }
+
+  private async startVideo(offer: string): Promise<void> {
+    this.stopVideo();
+    const socket = this.socket;
+    const video = new VideoReceiver(this.renderer, () => {
+      this.reconnectAttempt = 0;
+      this.setState("streaming");
+    });
+    this.video = video;
+    try {
+      const answer = await video.answer(offer);
+      if (video === this.video) {
+        socket?.send(encodeRtcAnswer(answer).buffer as ArrayBuffer);
+      }
+    } catch (error) {
+      if (video === this.video) {
+        console.warn("video offer failed; reconnecting", this.logFields({ packetType: PACKET_TYPE_CONTROL, errorCategory: "protocol", error }));
+        socket?.close();
+      }
+    }
+  }
+
+  private stopVideo(): void {
+    this.video?.close();
+    this.video = null;
   }
 
   private enqueueFrame(buffer: ArrayBuffer): void {

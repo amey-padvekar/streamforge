@@ -57,6 +57,15 @@ function newRenderer(): Renderer {
   return new Renderer(canvas as unknown as HTMLCanvasElement);
 }
 
+it("draws video pictures at their own size", () => {
+  const renderer = newRenderer();
+  renderer.drawVideo({ id: 7, videoWidth: 64, videoHeight: 48 } as unknown as HTMLVideoElement);
+  expect(drawn).toEqual([[7, 0, 0]]);
+  expect([canvas.width, canvas.height]).toEqual([64, 48]);
+  expect(renderer.getLastFrameSize()).toEqual({ width: 64, height: 48 });
+  expect(renderer.getFps()).toBe(1);
+});
+
 describe("Renderer", () => {
   it("draws blocks at their position", async () => {
     const renderer = newRenderer();

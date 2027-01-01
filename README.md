@@ -4,7 +4,8 @@ Streamforge is a low-latency remote display streaming platform focused on real-t
 
 ## Repository layout
 
-- `cmd/agent` — agent entrypoint
+- `cmd/agent` — Go agent entrypoint (Windows and macOS, JPEG over WebSocket)
+- `agent-rs` — Rust agent (macOS, H.264 over WebRTC)
 - `cmd/server` — streaming server entrypoint
 - `internal/agent` — capture, encoding, scheduling, input, and transport internals
 - `internal/server` — auth, metrics, routing, sessions, and transport internals
@@ -18,20 +19,24 @@ Streamforge is a low-latency remote display streaming platform focused on real-t
 
 Works today:
 - live screen streaming from Windows or macOS 14+ to any browser
-- changed-block updates, adaptive speed and quality, reconnects, and catch-up for slow viewers
+- hardware-encoded H.264 over WebRTC, 30 fps, with the Rust agent on macOS
+- with the Go agent: changed-block updates, adaptive speed and quality, reconnects, and catch-up for slow viewers
 - remote mouse and keyboard, for viewers with the control token and agents started with `ALLOW_INPUT=true`
 - switching between displays
 - API key, TLS, structured logs and Prometheus metrics
 
 Not tested on real hardware yet: the Windows agent, and switching between two monitors.
 
-Not built: a browser SDK, audio, and video codecs such as H.264.
+Not built: a browser SDK, audio, a TURN relay for networks that block UDP, and the Rust agent for Windows.
 
 ## Quick start
 
 ```bash
 go run ./cmd/server
 curl -X POST http://localhost:8080/api/sessions
+# macOS
+SERVER_URL=ws://localhost:8080 SESSION_ID=... AGENT_TOKEN=... ALLOW_INPUT=true cargo run --release --manifest-path agent-rs/Cargo.toml
+# Windows, or macOS without Rust
 SERVER_URL=ws://localhost:8080 SESSION_ID=... AGENT_TOKEN=... ALLOW_INPUT=true go run ./cmd/agent
 cd web/viewer && npm install && npm run dev
 ```

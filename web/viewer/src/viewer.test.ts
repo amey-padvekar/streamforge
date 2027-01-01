@@ -26,9 +26,13 @@ class FakeSocket {
   onmessage?: (event: { data: ArrayBuffer }) => void;
   constructor() { FakeSocket.all.push(this); }
   inputs: InputEnvelope[] = [];
+  controls: unknown[] = [];
   send(buffer: ArrayBuffer): void {
     if (new DataView(buffer).getUint8(1) === PACKET_TYPE_INPUT) {
       this.inputs.push(decodeInputPayload(new Uint8Array(buffer, PROTOCOL_HEADER_SIZE)));
+    }
+    if (new DataView(buffer).getUint8(1) === PACKET_TYPE_CONTROL) {
+      this.controls.push(JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, PROTOCOL_HEADER_SIZE))));
     }
   }
   close(): void {
@@ -53,9 +57,45 @@ class FakeSocket {
   }
 }
 
+/** A peer connection that answers every offer with "answer to <offer>". */
+class FakePeer {
+  static all: FakePeer[] = [];
+  iceGatheringState = "complete";
+  localDescription: { sdp: string } | null = null;
+  ontrack?: (event: unknown) => void;
+  closed = false;
+  private offer = "";
+  constructor() { FakePeer.all.push(this); }
+  async setRemoteDescription(d: { sdp: string }): Promise<void> {
+    if (d.sdp === "bad") {
+      throw new Error("bad offer");
+    }
+    this.offer = d.sdp;
+  }
+  async createAnswer(): Promise<{ sdp: string }> { return { sdp: `answer to ${this.offer}` }; }
+  async setLocalDescription(d: { sdp: string }): Promise<void> { this.localDescription = d; }
+  close(): void { this.closed = true; }
+}
+
+/** A video element whose pictures arrive when the test says so. */
+class FakeVideo {
+  videoWidth = 64;
+  videoHeight = 48;
+  private callback: (() => void) | null = null;
+  play(): Promise<void> { return Promise.resolve(); }
+  requestVideoFrameCallback(callback: () => void): void { this.callback = callback; }
+  picture(): void {
+    const callback = this.callback;
+    this.callback = null;
+    callback?.();
+  }
+}
+
 const FRAME = [0, 128, 0, 128, 75, 1];
 const sockets = FakeSocket.all;
 let render: ReturnType<typeof vi.fn>;
+let drawVideo: ReturnType<typeof vi.fn>;
+let video: FakeVideo;
 let viewer: Viewer;
 const onControlAllowedChange = vi.fn();
 const onDisplaysChange = vi.fn();
@@ -69,12 +109,18 @@ beforeEach(() => {
   onControlAllowedChange.mockClear();
   onDisplaysChange.mockClear();
   sockets.length = 0;
+  FakePeer.all.length = 0;
+  vi.stubGlobal("RTCPeerConnection", FakePeer);
+  vi.stubGlobal("MediaStream", class {});
+  video = new FakeVideo();
+  vi.stubGlobal("document", { createElement: () => video });
+  drawVideo = vi.fn();
   render = vi.fn();
   viewer = new Viewer({
     serverUrl: "http://host",
     sessionId: "s",
     viewerToken: "t",
-    renderer: { render, getDroppedFrames: () => 0 } as unknown as Renderer,
+    renderer: { render, drawVideo, getDroppedFrames: () => 0 } as unknown as Renderer,
     onControlAllowedChange,
     onDisplaysChange,
   });
@@ -91,6 +137,44 @@ afterEach(() => {
 const settle = () => vi.advanceTimersByTimeAsync(0);
 
 describe("Viewer", () => {
+  const offer = (sdp: string): number[] => text(JSON.stringify({ type: "rtc-offer", sdp }));
+
+  it("answers a video offer and draws the pictures", async () => {
+    sockets[0].start();
+    sockets[0].receive(PACKET_TYPE_CONTROL, offer("one"));
+    await settle();
+    expect(sockets[0].controls).toEqual([{ type: "rtc-answer", sdp: "answer to one" }]);
+    expect(viewer.getState()).toBe("authenticated");
+
+    FakePeer.all[0].ontrack?.({ track: {}, receiver: {} });
+    video.picture();
+    video.picture();
+    expect(drawVideo).toHaveBeenCalledTimes(2);
+    expect(viewer.getState()).toBe("streaming");
+  });
+
+  it("replaces the video on a new offer and drops it with the connection", async () => {
+    sockets[0].start();
+    sockets[0].receive(PACKET_TYPE_CONTROL, offer("one"));
+    await settle();
+    FakePeer.all[0].ontrack?.({ track: {}, receiver: {} });
+    sockets[0].receive(PACKET_TYPE_CONTROL, offer("two"));
+    await settle();
+    expect(FakePeer.all.map((p) => p.closed)).toEqual([true, false]);
+    video.picture();
+    expect(drawVideo).not.toHaveBeenCalled();
+
+    sockets[0].close();
+    expect(FakePeer.all[1].closed).toBe(true);
+  });
+
+  it("reconnects when an offer cannot be used", async () => {
+    sockets[0].start();
+    sockets[0].receive(PACKET_TYPE_CONTROL, offer("bad"));
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(sockets).toHaveLength(2);
+  });
+
   it("ignores a failed render from a replaced connection", async () => {
     let fail = (_: Error): void => {};
     render.mockReturnValue(new Promise((_, reject) => { fail = reject; }));

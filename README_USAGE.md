@@ -396,6 +396,8 @@ curl http://localhost:8080/api/sessions
 | `FRAME_MODE` | `blocks` | `blocks` sends only changed parts of the screen; `full` sends the whole screen every frame |
 | `ALLOW_INPUT` | `false` | `true` lets viewers with the control token use this computer's mouse and keyboard. macOS asks for the Accessibility permission |
 
+The Rust agent in `agent-rs` reads `SERVER_URL`, `SESSION_ID`, `AGENT_TOKEN` and `ALLOW_INPUT`. It always captures up to 30 fps and takes its bit rate from the viewers' connections.
+
 ### Server Environment Variables
 
 | Variable | Default | Description |
@@ -403,6 +405,8 @@ curl http://localhost:8080/api/sessions
 | `SERVER_ADDR` | `127.0.0.1:8080`, or `:8080` with `API_KEY` | HTTP server listen address |
 | `API_KEY` | (none) | Required as `Authorization: Bearer <key>` for `/api/` and `/metrics` |
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | (none) | Serve HTTPS and WSS. Use this, or a proxy with TLS, outside a trusted network: tokens and the screen are otherwise sent unencrypted |
+| `RTC_UDP_PORT` | (random) | One UDP port for all video. Set it, and open or publish that port, behind a firewall or in a container |
+| `RTC_PUBLIC_IP` | (none) | Address announced for video when the server is behind NAT or in a container |
 | `PORT` | (unused) | Alternative to `SERVER_ADDR` |
 
 ### Viewer
