@@ -63,7 +63,7 @@ func (t *Tracker) Next(img *image.RGBA, quality int) Result {
 	switch {
 	case len(changed)*2 > total:
 		return t.full(quality)
-	case len(changed) == 0 && quality >= t.targetQuality && t.lowestQuality < t.targetQuality:
+	case quality >= t.targetQuality && t.lowestQuality < t.targetQuality:
 		return t.full(quality)
 	case len(changed) > 0:
 		clear(t.missing)

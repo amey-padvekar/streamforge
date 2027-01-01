@@ -102,3 +102,13 @@ func TestTracker_SharpensAfterQualityRecovers(t *testing.T) {
 	wantFull(t, tr.Next(next, 75))
 	wantBlocks(t, tr.Next(next, 75))
 }
+
+func TestTracker_SharpensWhileOneBlockKeepsChanging(t *testing.T) {
+	first := newImage(512, 512)
+	tr := started(t, first)
+	second := withPixels(first, image.Pt(0, 0), image.Pt(300, 300))
+	tr.Next(second, 45)
+	third := withPixels(second, image.Pt(0, 0))
+	wantFull(t, tr.Next(third, 75))
+	wantBlocks(t, tr.Next(withPixels(third, image.Pt(0, 0)), 75), image.Rect(0, 0, 128, 128))
+}

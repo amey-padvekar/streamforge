@@ -92,6 +92,8 @@ type Scheduler struct {
 
 	// Adaptive FPS control
 	sendLatencyAvgMs     float64 // EWMA of send latency
+	sending              bool    // A send is in progress
+	sentInWindow         bool    // A send started or finished since the last telemetry tick
 	dropRatePerSec       float64 // Current drop rate (drops per second)
 	pressureSustainCount int     // How many windows with sustained pressure
 	maxPressureFrames    int     // Max frames to average for drop rate window
@@ -401,7 +403,10 @@ func (s *Scheduler) sendStage(ctx context.Context, stopCh chan struct{}, wg *syn
 			}
 
 			sendStart := time.Now()
-			if err := s.sendPackets(encodedFrame.packets); err != nil {
+			s.beginSend()
+			err := s.sendPackets(encodedFrame.packets)
+			s.endSend()
+			if err != nil {
 				s.sendDropped++
 				s.sendFailed.Store(true)
 				s.logger.Warn("frame send failed", "role", "agent", "frameId", encodedFrame.frameID, "packetType", "frame", "queueDepth", len(s.encodeOut), "framesDropped", s.sendDropped, "errorCategory", "transport", "error", err)
@@ -418,6 +423,33 @@ func (s *Scheduler) sendStage(ctx context.Context, stopCh chan struct{}, wg *syn
 			s.logger.Debug("send stage", "role", "agent", "frameId", encodedFrame.frameID, "packetType", "frame", "sendMs", roundTo2(sendLatencyMs))
 		}
 	}
+}
+
+func (s *Scheduler) beginSend() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sending, s.sentInWindow = true, true
+}
+
+func (s *Scheduler) endSend() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sending, s.sentInWindow = false, true
+}
+
+// adapt adjusts speed and quality once per telemetry window.
+func (s *Scheduler) adapt(queueRatio, dropRatePerSec float64) {
+	s.mu.Lock()
+	// A still screen sends nothing, so an old slow average would never go away.
+	if !s.sentInWindow && !s.sending && queueRatio == 0 {
+		s.sendLatencyAvgMs = 0
+	}
+	s.sentInWindow = false
+	sendLatencyMs := s.sendLatencyAvgMs
+	s.mu.Unlock()
+
+	s.adjustAdaptiveFPS(queueRatio, sendLatencyMs, dropRatePerSec)
+	s.adjustAdaptiveQuality(sendLatencyMs, dropRatePerSec)
 }
 
 func (s *Scheduler) sendPackets(packets [][]byte) error {
@@ -480,8 +512,7 @@ func (s *Scheduler) telemetryReporter(ctx context.Context, stopCh chan struct{},
 			encodeQueueDepth := len(s.encodeOut)
 			queueRatio := float64(captureQueueDepth+encodeQueueDepth) / float64(stageChannelCapacity*2)
 
-			s.adjustAdaptiveFPS(queueRatio, s.sendLatencyAvgMs, totalDropRate)
-			s.adjustAdaptiveQuality(s.sendLatencyAvgMs, totalDropRate)
+			s.adapt(queueRatio, totalDropRate)
 
 			// Log main telemetry with all metrics
 			s.logger.Info(
