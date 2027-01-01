@@ -2,8 +2,11 @@ package router
 
 import (
 	"encoding/json"
+	"errors"
+	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"streamforge/internal/server/session"
 )
@@ -31,6 +34,20 @@ func (h *SessionHandler) HandleSessions(w http.ResponseWriter, r *http.Request) 
 		w.Header().Set("Allow", http.MethodGet+", "+http.MethodPost)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// HandleSession ends a session on DELETE /api/sessions/{id} and passes the rest on to HandleSessionMetrics.
+func (h *SessionHandler) HandleSession(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
+	if h == nil || h.Registry == nil || r.Method != http.MethodDelete || strings.Contains(id, "/") {
+		h.HandleSessionMetrics(w, r)
+		return
+	}
+	if !h.Registry.End(id) {
+		http.Error(w, "session not found", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (h *SessionHandler) HandleSessionMetrics(w http.ResponseWriter, r *http.Request) {
@@ -66,9 +83,11 @@ func (h *SessionHandler) HandleSessionMetrics(w http.ResponseWriter, r *http.Req
 	}
 
 	metrics := s.MetricsSnapshot()
+	hasAgent, _ := s.ConnectionState()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sessionId":       sessionID,
+		"hasAgent":        hasAgent,
 		"framesReceived":  metrics.FramesReceived,
 		"framesForwarded": metrics.FramesForwarded,
 		"framesDropped":   metrics.FramesDropped,
@@ -78,13 +97,29 @@ func (h *SessionHandler) HandleSessionMetrics(w http.ResponseWriter, r *http.Req
 }
 
 func (h *SessionHandler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
-	s := h.Registry.Create()
+	var options struct {
+		Private bool `json:"private"`
+	}
+	// The body is optional.
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&options); err != nil && !errors.Is(err, io.EOF) {
+		http.Error(w, "the body must be JSON", http.StatusBadRequest)
+		return
+	}
+	create := h.Registry.Create
+	if options.Private {
+		create = h.Registry.CreatePrivate
+	}
+	s := create()
+	_, expiresAt := s.TokenMetadata()
 
-	writeJSON(w, http.StatusCreated, map[string]string{
-		"sessionId":   s.ID,
-		"agentToken":  s.AgentToken,
-		"viewerToken": s.ViewerToken,
-		"wsUrl":       websocketURL(r, s.ID),
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"sessionId":    s.ID,
+		"agentToken":   s.AgentToken,
+		"viewerToken":  s.ViewerToken,
+		"controlToken": s.ControlToken,
+		"wsUrl":        websocketURL(r, s.ID),
+		"private":      s.Private,
+		"expiresAt":    expiresAt.UTC().Format(time.RFC3339),
 	})
 }
 

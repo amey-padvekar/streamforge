@@ -16,6 +16,7 @@ export const PACKET_TYPE_ACK = 0x05;
 export const PACKET_TYPE_CONTROL = 0x06;
 export const PACKET_TYPE_ERROR = 0x07;
 export const PACKET_TYPE_INPUT = 0x08;
+export const PACKET_TYPE_FRAME_UPDATE = 0x09;
 
 export const INPUT_EVENT_MOUSE_MOVE = 0x10;
 export const INPUT_EVENT_MOUSE_DOWN = 0x11;
@@ -76,19 +77,11 @@ export interface MousePayload {
   yNorm: number;
   button: number;
   buttonsMask: number;
-  viewportWidth?: number;
-  viewportHeight?: number;
-  frameWidth?: number;
-  frameHeight?: number;
 }
 
 export interface WheelPayload {
   deltaX: number;
   deltaY: number;
-  viewportWidth?: number;
-  viewportHeight?: number;
-  frameWidth?: number;
-  frameHeight?: number;
 }
 
 export interface KeyPayload {
@@ -101,6 +94,15 @@ export interface DisplayPayload {
   targetMonitorId: string;
   viewportWidth: number;
   viewportHeight: number;
+}
+
+/** One display of the agent, from a CONTROL packet. */
+export interface DisplayInfo {
+  id: string;
+  name: string;
+  width: number;
+  height: number;
+  selected: boolean;
 }
 
 export interface InputEnvelope {
@@ -253,6 +255,48 @@ export function decodeErrorPayload(payload: Uint8Array): { reason: string; detai
   const detail = textDecoder.decode(payload.slice(detailLenOffset + 2, detailLenOffset + 2 + detailLen));
 
   return { reason, detail };
+}
+
+/** Reads what the server lets this viewer do from its answer to AUTH. */
+export function decodeAuthAck(payload: Uint8Array): { canControl: boolean; viewerId: string } {
+  return { canControl: payload[1] === 1, viewerId: textDecoder.decode(payload.slice(2)) };
+}
+
+/** The CONTROL messages a viewer can receive. */
+/** Access to the server's STUN and TURN port, for one direct connection. */
+export interface RelayAccess {
+  port: number;
+  username: string;
+  password: string;
+}
+
+export type ControlMessage = { type: "displays"; displays?: DisplayInfo[] } | { type: "rtc-offer"; sdp: string; proofs?: string[]; relay?: RelayAccess };
+
+/** Returns the message in a CONTROL payload, or null if it is not JSON. Its type may be one this viewer does not know. */
+export function decodeControl(payload: Uint8Array): ControlMessage | null {
+  try {
+    return JSON.parse(textDecoder.decode(payload)) as ControlMessage;
+  } catch {
+    return null;
+  }
+}
+
+/** `proof` is set in private sessions. */
+export function encodeRtcAnswer(sdp: string, proof?: string): Uint8Array {
+  const payload = textEncoder.encode(JSON.stringify({ type: "rtc-answer", sdp, proofs: proof && [proof] }));
+  const header = encodeHeader({
+    version: PROTOCOL_VERSION,
+    packetType: PACKET_TYPE_CONTROL,
+    flags: 0,
+    reserved: 0,
+    sequenceId: 0,
+    timestampNs: BigInt(Date.now()) * 1000000n,
+    payloadLen: payload.length,
+  });
+  const packet = new Uint8Array(header.length + payload.length);
+  packet.set(header);
+  packet.set(payload, header.length);
+  return packet;
 }
 
 export function mapPointerButton(button: number): number {
@@ -412,37 +456,11 @@ function validateMousePayload(mouse: MousePayload): void {
   if ((mouse.buttonsMask & ~allowedMask) !== 0) {
     throw new Error(`invalid mouse buttons mask: ${mouse.buttonsMask}`);
   }
-
-  if (mouse.viewportWidth !== undefined && (!Number.isFinite(mouse.viewportWidth) || mouse.viewportWidth <= 0)) {
-    throw new Error("viewportWidth must be > 0 when provided");
-  }
-  if (mouse.viewportHeight !== undefined && (!Number.isFinite(mouse.viewportHeight) || mouse.viewportHeight <= 0)) {
-    throw new Error("viewportHeight must be > 0 when provided");
-  }
-  if (mouse.frameWidth !== undefined && (!Number.isFinite(mouse.frameWidth) || mouse.frameWidth <= 0)) {
-    throw new Error("frameWidth must be > 0 when provided");
-  }
-  if (mouse.frameHeight !== undefined && (!Number.isFinite(mouse.frameHeight) || mouse.frameHeight <= 0)) {
-    throw new Error("frameHeight must be > 0 when provided");
-  }
 }
 
 function validateWheelPayload(wheel: WheelPayload): void {
   if (!Number.isFinite(wheel.deltaX) || !Number.isFinite(wheel.deltaY)) {
     throw new Error("deltaX and deltaY must be finite numbers");
-  }
-
-  if (wheel.viewportWidth !== undefined && (!Number.isFinite(wheel.viewportWidth) || wheel.viewportWidth <= 0)) {
-    throw new Error("viewportWidth must be > 0 when provided");
-  }
-  if (wheel.viewportHeight !== undefined && (!Number.isFinite(wheel.viewportHeight) || wheel.viewportHeight <= 0)) {
-    throw new Error("viewportHeight must be > 0 when provided");
-  }
-  if (wheel.frameWidth !== undefined && (!Number.isFinite(wheel.frameWidth) || wheel.frameWidth <= 0)) {
-    throw new Error("frameWidth must be > 0 when provided");
-  }
-  if (wheel.frameHeight !== undefined && (!Number.isFinite(wheel.frameHeight) || wheel.frameHeight <= 0)) {
-    throw new Error("frameHeight must be > 0 when provided");
   }
 }
 
@@ -555,4 +573,78 @@ export function extractJpegPayload(
   const payloadEnd = payloadStart + header.jpegPayloadLen;
 
   return new Uint8Array(buffer, payloadStart, payloadEnd - payloadStart);
+}
+
+const FRAME_UPDATE_HEADER_SIZE = 7; // screen width, screen height, quality, block count
+const BLOCK_HEADER_SIZE = 12; // x, y, width, height, JPEG length
+
+/** One changed part of the screen. */
+export interface FrameBlock {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  jpeg: Uint8Array;
+}
+
+export interface FrameUpdate {
+  frameId: number;
+  width: number;
+  height: number;
+  quality: number;
+  blocks: FrameBlock[];
+}
+
+/** Parses a FRAME_UPDATE packet. Returns null if it is malformed. */
+export function parseFrameUpdate(buffer: ArrayBuffer): FrameUpdate | null {
+  if (buffer.byteLength < PROTOCOL_HEADER_SIZE + FRAME_UPDATE_HEADER_SIZE) {
+    return null;
+  }
+
+  const view = new DataView(buffer);
+  if (
+    view.getUint8(VERSION_OFFSET) !== PROTOCOL_VERSION ||
+    view.getUint8(RESERVED_OFFSET) !== 0 ||
+    view.getUint8(PACKET_TYPE_OFFSET) !== PACKET_TYPE_FRAME_UPDATE ||
+    view.getUint32(PAYLOAD_LEN_OFFSET) !== buffer.byteLength - PROTOCOL_HEADER_SIZE
+  ) {
+    return null;
+  }
+
+  let offset = PROTOCOL_HEADER_SIZE;
+  const width = view.getUint16(offset);
+  const height = view.getUint16(offset + 2);
+  const quality = view.getUint8(offset + 4);
+  const count = view.getUint16(offset + 5);
+  offset += FRAME_UPDATE_HEADER_SIZE;
+
+  const blocks: FrameBlock[] = [];
+  for (let i = 0; i < count; i += 1) {
+    if (offset + BLOCK_HEADER_SIZE > buffer.byteLength) {
+      return null;
+    }
+    const block = {
+      x: view.getUint16(offset),
+      y: view.getUint16(offset + 2),
+      width: view.getUint16(offset + 4),
+      height: view.getUint16(offset + 6),
+    };
+    const size = view.getUint32(offset + 8);
+    offset += BLOCK_HEADER_SIZE;
+    if (
+      size === 0 ||
+      offset + size > buffer.byteLength ||
+      block.x + block.width > width ||
+      block.y + block.height > height
+    ) {
+      return null;
+    }
+    blocks.push({ ...block, jpeg: new Uint8Array(buffer, offset, size) });
+    offset += size;
+  }
+
+  if (count === 0 || offset !== buffer.byteLength) {
+    return null;
+  }
+  return { frameId: view.getUint32(SEQUENCE_ID_OFFSET), width, height, quality, blocks };
 }

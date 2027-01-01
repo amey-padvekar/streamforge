@@ -6,10 +6,15 @@
 // golang.org/x/sys/windows to capture the desktop. This approach is simple and
 // sufficient for Phase 1 but has limitations:
 //
-// - No dirty rectangle tracking (full screen captured every frame)
+// - No dirty rectangle tracking (the diff package compares full captures)
 // - Single-threaded blocking captures
 // - No GPU acceleration
-// - No multi-monitor support
+//
+// # macOS
+//
+// Displays are captured with ScreenCaptureKit through cgo. It needs macOS 14
+// or later and Screen Recording permission. Images use the display's normal
+// resolution, not Retina pixels.
 //
 // # Future: DXGI Upgrade (Phase 5)
 //
@@ -21,6 +26,6 @@
 // - Substantially lower CPU and latency footprint
 // - Requires github.com/go-ole/go-ole and Direct3D bindings
 //
-// The Capture() and ScreenBounds() interfaces will remain stable across
+// The Capture(), Displays() and Select() interfaces will remain stable across
 // the upgrade, allowing a drop-in replacement.
 package capture

@@ -17,6 +17,7 @@ import (
 	"streamforge/internal/server/auth"
 	"streamforge/internal/server/metrics"
 	"streamforge/internal/server/router"
+	"streamforge/internal/server/rtc"
 	"streamforge/internal/server/session"
 	"streamforge/internal/server/transport"
 )
@@ -27,10 +28,11 @@ type integrationHarness struct {
 }
 
 type createSessionResponse struct {
-	SessionID   string `json:"sessionId"`
-	AgentToken  string `json:"agentToken"`
-	ViewerToken string `json:"viewerToken"`
-	WSURL       string `json:"wsUrl"`
+	SessionID    string `json:"sessionId"`
+	AgentToken   string `json:"agentToken"`
+	ViewerToken  string `json:"viewerToken"`
+	ControlToken string `json:"controlToken"`
+	WSURL        string `json:"wsUrl"`
 }
 
 func newIntegrationHarness(t *testing.T) *integrationHarness {
@@ -41,10 +43,15 @@ func newIntegrationHarness(t *testing.T) *integrationHarness {
 
 	sessionHandler := router.NewSessionHandler(registry)
 	wsHandler := transport.NewWSHandler(registry)
+	hub, err := rtc.NewHub(rtc.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	wsHandler.RTC = hub
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/sessions", sessionHandler.HandleSessions)
-	mux.HandleFunc("/api/sessions/", sessionHandler.HandleSessionMetrics)
+	mux.HandleFunc("/api/sessions/", sessionHandler.HandleSession)
 	mux.HandleFunc("/ws/session/", wsHandler.HandleSessionWS)
 
 	srv := httptest.NewServer(mux)
@@ -336,6 +343,7 @@ func TestAgentViewerFlow_DropCountersAndReconnectHandling(t *testing.T) {
 		t.Fatalf("write reconnect verification frame: %v", err)
 	}
 
+	receive(t, reconnectViewer, protocol.PacketTypeControl) // The empty display list from when the first agent left.
 	hdr, _, err := readPacket(reconnectViewer, 2*time.Second)
 	if err != nil {
 		t.Fatalf("read reconnect verification frame: %v", err)

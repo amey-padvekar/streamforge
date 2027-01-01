@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -23,6 +24,9 @@ const (
 	heartbeatInterval  = 5 * time.Second
 	heartbeatTimeout   = 15 * time.Second
 )
+
+// ErrSessionEnded means that the server no longer knows the session, so trying again is useless.
+var ErrSessionEnded = errors.New("the session has ended")
 
 type ConnectionState string
 
@@ -67,6 +71,13 @@ type WSTransport struct {
 	maxRetries  int
 	baseBackoff time.Duration
 	maxBackoff  time.Duration
+
+	// OnPacket receives INPUT and CONTROL packets. OnDisconnect runs whenever a
+	// connection ends. OnSessionEnded runs when the session is gone for good. Set
+	// them before Connect.
+	OnPacket       func(packetType protocol.PacketType, payload []byte)
+	OnDisconnect   func()
+	OnSessionEnded func()
 
 	logger *slog.Logger
 	dialer websocket.Dialer
@@ -159,6 +170,20 @@ func (t *WSTransport) Send(data []byte) error {
 	return fmt.Errorf("send failed")
 }
 
+// SendIfConnected writes a message on the current connection. Unlike Send it never
+// reconnects, so only the frame sender opens connections.
+func (t *WSTransport) SendIfConnected(data []byte) error {
+	t.mu.Lock()
+	conn := t.conn
+	t.mu.Unlock()
+	if conn == nil {
+		return errors.New("transport is not connected")
+	}
+	t.writeM.Lock()
+	defer t.writeM.Unlock()
+	return conn.WriteMessage(websocket.BinaryMessage, data)
+}
+
 // Close shuts down the underlying WebSocket connection.
 func (t *WSTransport) Close() error {
 	t.mu.Lock()
@@ -211,6 +236,13 @@ func (t *WSTransport) connectWithRetry() (*websocket.Conn, error) {
 		if err == nil {
 			return conn, nil
 		}
+		if errors.Is(err, ErrSessionEnded) {
+			_ = t.setState(ConnectionStateStale, "session ended")
+			if t.OnSessionEnded != nil {
+				t.OnSessionEnded()
+			}
+			return nil, err
+		}
 		lastErr = err
 
 		if attempt == t.maxRetries {
@@ -242,8 +274,11 @@ func (t *WSTransport) connectOnce() (*websocket.Conn, error) {
 	}
 	t.mu.Unlock()
 
-	conn, _, err := t.dialer.Dial(t.wsURL, nil)
+	conn, response, err := t.dialer.Dial(t.wsURL, nil)
 	if err != nil {
+		if response != nil && response.StatusCode == http.StatusNotFound {
+			return nil, ErrSessionEnded
+		}
 		return nil, fmt.Errorf("dial failed: %w", err)
 	}
 
@@ -405,6 +440,20 @@ func (t *WSTransport) connectOnce() (*websocket.Conn, error) {
 	return conn, nil
 }
 
+// Connected reports whether there is a live connection.
+func (t *WSTransport) Connected() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.conn != nil
+}
+
+// ReconnectCount returns how many times the connection was re-established.
+func (t *WSTransport) ReconnectCount() uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.reconnectCount
+}
+
 func (t *WSTransport) wasConnectedBefore() bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -453,6 +502,9 @@ func (t *WSTransport) runHeartbeatSender(conn *websocket.Conn, done <-chan struc
 }
 
 func (t *WSTransport) runHeartbeatReceiver(conn *websocket.Conn, done <-chan struct{}) {
+	if t.OnDisconnect != nil {
+		defer t.OnDisconnect()
+	}
 	for {
 		select {
 		case <-done:
@@ -487,6 +539,10 @@ func (t *WSTransport) runHeartbeatReceiver(conn *websocket.Conn, done <-chan str
 		switch header.PacketType {
 		case protocol.PacketTypeHeartbeat:
 			continue
+		case protocol.PacketTypeInput, protocol.PacketTypeControl:
+			if t.OnPacket != nil {
+				t.OnPacket(header.PacketType, payload)
+			}
 		case protocol.PacketTypeError:
 			errPayload, parseErr := protocol.DecodeError(payload)
 			if parseErr == nil {

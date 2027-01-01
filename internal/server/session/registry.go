@@ -30,33 +30,42 @@ func NewRegistry() *Registry {
 	}
 }
 
-func (r *Registry) Create() *Session {
+// Create starts a session whose video goes through the server.
+func (r *Registry) Create() *Session { return r.create(false) }
+
+// CreatePrivate starts a session whose agent and viewers connect directly.
+func (r *Registry) CreatePrivate() *Session { return r.create(true) }
+
+func (r *Registry) create(private bool) *Session {
 	sessionID := generateToken(16)
 	agentToken := generateToken(16)
 	viewerToken := generateToken(16)
+	controlToken := generateToken(16)
 	now := time.Now()
 
 	session := &Session{
-		ID:             sessionID,
-		AgentToken:     agentToken,
-		ViewerToken:    viewerToken,
-		TokenIssuedAt:  now,
-		TokenExpiresAt: now.Add(DefaultTokenTTL),
-		Viewers:        make(map[string]*websocket.Conn),
-		state:          SessionStatePending,
-		agentState:     ConnectionStateDisconnected,
-		agentLastSeen:  now,
-		viewerDropped:  make(map[string]uint64),
-		viewerStates:   make(map[string]ConnectionState),
-		viewerLastSeen: make(map[string]time.Time),
-		viewerRoles:    make(map[string]ViewerRole),
-		viewerControl:  make(map[string]bool),
+		ID:              sessionID,
+		AgentToken:      agentToken,
+		ViewerToken:     viewerToken,
+		ControlToken:    controlToken,
+		Private:         private,
+		TokenIssuedAt:   now,
+		TokenExpiresAt:  now.Add(DefaultTokenTTL),
+		Viewers:         make(map[string]*websocket.Conn),
+		state:           SessionStatePending,
+		agentState:      ConnectionStateDisconnected,
+		agentLastSeen:   now,
+		viewerDropped:   make(map[string]uint64),
+		viewerStates:    make(map[string]ConnectionState),
+		viewerLastSeen:  make(map[string]time.Time),
+		viewerRoles:     make(map[string]ViewerRole),
+		viewerControl:   make(map[string]bool),
 		viewerGrantedBy: make(map[string]string),
 		viewerGrantedAt: make(map[string]time.Time),
 		viewerInputDrop: make(map[string]uint64),
 		inputDropReason: make(map[string]uint64),
 		viewerAbuse:     make(map[string]uint64),
-		CreatedAt:      now,
+		CreatedAt:       now,
 	}
 
 	r.mu.Lock()
@@ -79,6 +88,18 @@ func (r *Registry) Delete(id string) {
 	r.mu.Lock()
 	delete(r.sessions, id)
 	r.mu.Unlock()
+}
+
+// End removes the session and disconnects everyone. It reports whether the session existed.
+func (r *Registry) End(id string) bool {
+	r.mu.Lock()
+	s, exists := r.sessions[id]
+	delete(r.sessions, id)
+	r.mu.Unlock()
+	if exists {
+		s.ExpireAndClose("session ended")
+	}
+	return exists
 }
 
 func (r *Registry) List() []*Session {

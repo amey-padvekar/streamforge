@@ -8,35 +8,59 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
 
+	"streamforge/internal/server/auth"
 	"streamforge/internal/server/metrics"
 	"streamforge/internal/server/router"
+	"streamforge/internal/server/rtc"
 	"streamforge/internal/server/session"
 	"streamforge/internal/server/transport"
 )
 
 func main() {
 	logger := slog.New(slog.NewTextHandler(os.Stdout, nil))
-	addr := resolveServerAddr()
+	apiKey := strings.TrimSpace(os.Getenv("API_KEY"))
+	addr := resolveServerAddr(apiKey)
+	certFile, keyFile := os.Getenv("TLS_CERT_FILE"), os.Getenv("TLS_KEY_FILE")
+	if (certFile == "") != (keyFile == "") {
+		logger.Error("set both TLS_CERT_FILE and TLS_KEY_FILE, or neither")
+		os.Exit(1)
+	}
+	if apiKey == "" && !strings.HasPrefix(addr, "127.0.0.1:") && !strings.HasPrefix(addr, "localhost:") {
+		logger.Warn("API_KEY is not set: anyone who can reach this server can create sessions", "addr", addr)
+	}
 
 	registry := session.NewRegistry()
 	prometheusMetrics := metrics.NewPrometheus()
 	metrics.SetDefault(prometheusMetrics)
 	sessionHandler := router.NewSessionHandler(registry)
 	wsHandler := transport.NewWSHandler(registry)
+	hub, err := rtc.NewHub(rtc.Config{UDPPort: portSetting(logger, "RTC_UDP_PORT"), TURNPort: portSetting(logger, "TURN_PORT"), PublicIP: strings.TrimSpace(os.Getenv("RTC_PUBLIC_IP"))})
+	if err != nil {
+		logger.Error("starting WebRTC failed", "error", err)
+		os.Exit(1)
+	}
+	wsHandler.RTC = hub
 
+	viewerDir := strings.TrimSpace(os.Getenv("VIEWER_DIR"))
+	if viewerDir == "" {
+		viewerDir = filepath.Join("web", "viewer", "dist")
+	}
 	mux := http.NewServeMux()
+	mux.Handle("/", viewerPage(viewerDir))
 	mux.HandleFunc("/healthz", func(writer http.ResponseWriter, _ *http.Request) {
 		writer.WriteHeader(http.StatusOK)
 		_, _ = writer.Write([]byte("ok"))
 	})
-	mux.HandleFunc("/api/sessions", sessionHandler.HandleSessions)
-	mux.HandleFunc("/api/sessions/", sessionHandler.HandleSessionMetrics)
+	mux.Handle("/api/sessions", auth.RequireAPIKey(apiKey, http.HandlerFunc(sessionHandler.HandleSessions)))
+	mux.Handle("/api/sessions/", auth.RequireAPIKey(apiKey, http.HandlerFunc(sessionHandler.HandleSession)))
 	mux.HandleFunc("/ws/session/", wsHandler.HandleSessionWS)
-	mux.Handle("/metrics", prometheusMetrics.Handler())
+	mux.Handle("/metrics", auth.RequireAPIKey(apiKey, prometheusMetrics.Handler()))
 
 	server := &http.Server{
 		Addr:              addr,
@@ -54,8 +78,12 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
-		logger.Info("streamforge server starting", "addr", addr)
-		if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		logger.Info("streamforge server starting", "addr", addr, "tls", certFile != "")
+		listen := server.ListenAndServe
+		if certFile != "" {
+			listen = func() error { return server.ListenAndServeTLS(certFile, keyFile) }
+		}
+		if err := listen(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
 			return
 		}
@@ -160,7 +188,43 @@ func startSessionTelemetryLogger(ctx context.Context, registry *session.Registry
 	}()
 }
 
-func resolveServerAddr() string {
+// viewerPage serves the built page from dir.
+func viewerPage(dir string) http.Handler {
+	files := http.FileServer(http.Dir(dir))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := os.Stat(filepath.Join(dir, "index.html")); err != nil {
+			http.Error(w, "The page is not built. Run: cd web/viewer && npm install && npm run build. Or set VIEWER_DIR to its folder.", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		files.ServeHTTP(w, r)
+	})
+}
+
+// portSetting reads a port number from the environment. It returns 0 when the setting is missing.
+func portSetting(logger *slog.Logger, name string) int {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return 0
+	}
+	port, err := strconv.ParseUint(raw, 10, 16)
+	if err != nil {
+		logger.Error(name+" is not a port number", "value", raw)
+		os.Exit(1)
+	}
+	return int(port)
+}
+
+// resolveServerAddr picks the listen address. Without an API key it defaults to
+// this computer only; an explicit SERVER_ADDR is always respected.
+func resolveServerAddr(apiKey string) string {
+	host := ""
+	if apiKey == "" {
+		host = "127.0.0.1"
+	}
+
 	if addr := strings.TrimSpace(os.Getenv("SERVER_ADDR")); addr != "" {
 		if strings.HasPrefix(addr, ":") || strings.Contains(addr, ":") {
 			return addr
@@ -170,12 +234,8 @@ func resolveServerAddr() string {
 	}
 
 	if port := strings.TrimSpace(os.Getenv("PORT")); port != "" {
-		if strings.HasPrefix(port, ":") {
-			return port
-		}
-
-		return ":" + port
+		return host + ":" + strings.TrimPrefix(port, ":")
 	}
 
-	return ":8080"
+	return host + ":8080"
 }

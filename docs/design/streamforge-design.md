@@ -348,7 +348,7 @@ Cons:
 
 Decision: acceptable for MVP.
 
-### Phase 2: Dirty rectangle updates
+### Phase 2: Dirty rectangle updates (implemented)
 - Transmit only changed regions
 - Reduce bandwidth and encode cost
 - Improve scalability with many sessions

@@ -5,6 +5,7 @@ package capture
 import (
 	"fmt"
 	"image"
+	"sync"
 	"syscall"
 	"unsafe"
 )
@@ -13,7 +14,8 @@ import (
 var (
 	user32                     = syscall.NewLazyDLL("user32.dll")
 	gdi32                      = syscall.NewLazyDLL("gdi32.dll")
-	procGetDesktopWindow       = user32.NewProc("GetDesktopWindow")
+	procEnumDisplayMonitors    = user32.NewProc("EnumDisplayMonitors")
+	procGetMonitorInfo         = user32.NewProc("GetMonitorInfoW")
 	procGetDC                  = user32.NewProc("GetDC")
 	procReleaseDC              = user32.NewProc("ReleaseDC")
 	procCreateCompatibleDC     = gdi32.NewProc("CreateCompatibleDC")
@@ -23,15 +25,12 @@ var (
 	procDeleteObject           = gdi32.NewProc("DeleteObject")
 	procBitBlt                 = gdi32.NewProc("BitBlt")
 	procGetDIBits              = gdi32.NewProc("GetDIBits")
-	procGetSystemMetrics       = user32.NewProc("GetSystemMetrics")
 )
 
 const (
 	SRCCOPY        = 0xCC0020
 	BI_RGB         = 0
 	DIB_RGB_COLORS = 0
-	SM_CXSCREEN    = 0
-	SM_CYSCREEN    = 1
 )
 
 // BITMAPINFOHEADER structure for DIB operations
@@ -55,11 +54,11 @@ type BITMAPINFO struct {
 	BmiColors [1]uint32 // Placeholder for color table
 }
 
-// Capture retrieves the current desktop screen as an *image.RGBA.
+// Capture retrieves the selected display as an *image.RGBA.
 //
 // Implementation approach:
-// 1. Call GetDesktopWindow() to get the desktop handle.
-// 2. Call GetDC(hwnd) to get the desktop device context.
+// 1. Look up the selected display.
+// 2. Call GetDC(0) to get the device context of the whole desktop.
 // 3. Create a compatible in-memory DC with CreateCompatibleDC.
 // 4. Create a compatible bitmap with CreateCompatibleBitmap at the display resolution.
 // 5. Select the bitmap into the memory DC with SelectObject.
@@ -68,26 +67,20 @@ type BITMAPINFO struct {
 // 8. Release DCs and delete objects after each capture.
 // 9. Return a *image.RGBA for encoding.
 func Capture() (*image.RGBA, error) {
-	// Step 1: Get desktop window handle
-	ret, _, err := procGetDesktopWindow.Call()
-	hwnd := ret
-	if hwnd == 0 {
-		return nil, fmt.Errorf("failed to get desktop window: %w", err)
+	// Step 1: Find the display to capture
+	display, err := Selected()
+	if err != nil {
+		return nil, err
 	}
+	width, height := display.Bounds.Dx(), display.Bounds.Dy()
 
-	// Step 2: Get device context for the desktop
-	ret, _, err = procGetDC.Call(hwnd)
+	// Step 2: Get device context for the desktop that spans all displays
+	ret, _, err := procGetDC.Call(0)
 	hdc := ret
 	if hdc == 0 {
 		return nil, fmt.Errorf("failed to get device context: %w", err)
 	}
-	defer procReleaseDC.Call(hwnd, hdc)
-
-	// Get screen dimensions
-	width, height, err := ScreenBounds()
-	if err != nil {
-		return nil, err
-	}
+	defer procReleaseDC.Call(0, hdc)
 
 	// Step 3: Create compatible in-memory device context
 	ret, _, err = procCreateCompatibleDC.Call(hdc)
@@ -114,7 +107,7 @@ func Capture() (*image.RGBA, error) {
 	defer procSelectObject.Call(hdcMem, oldObj)
 
 	// Step 6: Copy screen pixels to bitmap using BitBlt
-	ret, _, err = procBitBlt.Call(hdcMem, 0, 0, uintptr(width), uintptr(height), hdc, 0, 0, SRCCOPY)
+	ret, _, err = procBitBlt.Call(hdcMem, 0, 0, uintptr(width), uintptr(height), hdc, uintptr(display.Bounds.Min.X), uintptr(display.Bounds.Min.Y), SRCCOPY)
 	if ret == 0 {
 		return nil, fmt.Errorf("BitBlt failed: %w", err)
 	}
@@ -159,18 +152,49 @@ func Capture() (*image.RGBA, error) {
 	return img, nil
 }
 
-// ScreenBounds returns the current display resolution (width, height) in pixels.
-func ScreenBounds() (width, height int, err error) {
-	// Query the primary display dimensions using GetSystemMetrics
-	ret, _, _ := procGetSystemMetrics.Call(SM_CXSCREEN)
-	width = int(ret)
+// monitorInfoEx is MONITORINFOEXW.
+type monitorInfoEx struct {
+	size    uint32
+	monitor struct{ left, top, right, bottom int32 }
+	work    struct{ left, top, right, bottom int32 }
+	flags   uint32
+	device  [32]uint16
+}
 
-	ret, _, _ = procGetSystemMetrics.Call(SM_CYSCREEN)
-	height = int(ret)
+const monitorInfoPrimary = 1
 
-	if width <= 0 || height <= 0 {
-		return 0, 0, fmt.Errorf("failed to query screen dimensions: got %dx%d", width, height)
+var (
+	monitorsMu     sync.Mutex
+	monitorHandles []uintptr
+	// Windows never frees callbacks, so there is only this one.
+	addMonitor = syscall.NewCallback(func(monitor, _, _, _ uintptr) uintptr {
+		monitorHandles = append(monitorHandles, monitor)
+		return 1 // Keep going.
+	})
+)
+
+// Displays lists the monitors, in the order Windows reports them.
+func Displays() ([]Display, error) {
+	monitorsMu.Lock()
+	defer monitorsMu.Unlock()
+	monitorHandles = monitorHandles[:0]
+	if ret, _, err := procEnumDisplayMonitors.Call(0, 0, addMonitor, 0); ret == 0 {
+		return nil, fmt.Errorf("EnumDisplayMonitors failed: %w", err)
 	}
 
-	return width, height, nil
+	var displays []Display
+	for i, handle := range monitorHandles {
+		info := monitorInfoEx{size: uint32(unsafe.Sizeof(monitorInfoEx{}))}
+		if ret, _, _ := procGetMonitorInfo.Call(handle, uintptr(unsafe.Pointer(&info))); ret == 0 {
+			continue // Unplugged since it was listed.
+		}
+		m := info.monitor
+		displays = append(displays, Display{
+			ID:      syscall.UTF16ToString(info.device[:]),
+			Name:    fmt.Sprintf("Display %d", i+1),
+			Bounds:  image.Rect(int(m.left), int(m.top), int(m.right), int(m.bottom)),
+			Primary: info.flags&monitorInfoPrimary != 0,
+		})
+	}
+	return displays, nil
 }

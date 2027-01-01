@@ -1,15 +1,26 @@
 {
-  "name": "streamforge-viewer",
+  "name": "@streamforge/viewer",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/sdk/sdk.d.ts",
+      "default": "./dist/sdk/viewer.js"
+    }
+  },
+  "files": [
+    "dist/sdk"
+  ],
   "scripts": {
     "dev": "vite",
-    "build": "tsc && vite build",
+    "build": "tsc && vite build && npm run build:sdk",
     "preview": "vite preview",
-    "test": "vitest run"
+    "test": "vitest run",
+    "build:sdk": "vite build --config vite.sdk.config.ts && tsc -p tsconfig.sdk.json"
   },
   "devDependencies": {
+    "@fontsource-variable/archivo": "^6.0.2",
     "jsdom": "^24.1.0",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",

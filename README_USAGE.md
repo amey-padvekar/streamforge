@@ -2,7 +2,7 @@
 
 ## Overview
 
-Streamforge is an end-to-end desktop streaming MVP that captures your Windows desktop, encodes it as JPEG frames, transmits them over WebSocket through a server, and renders them in a browser viewer. It includes built-in telemetry to observe pipeline performance.
+Streamforge is an end-to-end desktop streaming MVP that captures your Windows or macOS desktop, encodes what changed as JPEG, transmits them over WebSocket through a server, and renders them in a browser viewer. It includes built-in telemetry to observe pipeline performance.
 
 **Phase 1 Deliverables:**
 - Live remote desktop visible in browser
@@ -30,7 +30,7 @@ Streamforge is an end-to-end desktop streaming MVP that captures your Windows de
 ## Prerequisites
 
 ### System Requirements
-- **Windows 10 or later** (agent requires Windows API)
+- **Windows 10 or later**, or **macOS 14 or later** with Xcode command line tools (for the agent)
 - **Go 1.21+** (to build agent and server)
 - **Node.js 18+ and npm** (to build viewer)
 - **Modern web browser** (Chrome, Firefox, Safari, Edge)
@@ -146,13 +146,13 @@ go run ./cmd/server
 
 **Expected output:**
 ```
-time=2026-05-10T14:00:00.000Z level=INFO msg="streamforge server starting" addr=:8080
+time=2026-05-10T14:00:00.000Z level=INFO msg="streamforge server starting" addr=127.0.0.1:8080 tls=false
 ```
 
-The server listens on `http://localhost:8080` by default. Override with:
+Without an `API_KEY` the server accepts connections from this computer only. To use other computers, set a key, and send it as `Authorization: Bearer <key>` when you create a session:
 
 ```bash
-SERVER_ADDR=:9000 go run ./cmd/server
+API_KEY=choose-a-secret go run ./cmd/server
 ```
 
 ### Step 2: Create a Session
@@ -176,11 +176,13 @@ curl -X POST http://localhost:8080/api/sessions
   "sessionId": "abc123def456...",
   "agentToken": "xyz789uvw012...",
   "viewerToken": "pqr345stu678...",
-  "wsUrl": "ws://localhost:8080/ws/session/abc123def456..."
+  "controlToken": "def901ghi234...",
+  "wsUrl": "ws://localhost:8080/ws/session/abc123def456...",
+  "expiresAt": "2026-05-10T14:30:00Z"
 }
 ```
 
-**Save these values** — you'll need them for the agent and viewer.
+**Save these values** — you'll need them for the agent and viewer. The viewer token only allows watching. The control token also allows mouse, keyboard and display switching, so share it with care.
 
 ### Step 3: Start the Agent
 
@@ -203,37 +205,20 @@ time=2026-05-10T14:00:05.500Z level=INFO msg="agent websocket connected" session
 time=2026-05-10T14:00:10.000Z level=INFO msg="scheduler telemetry" targetFPS=20 actualCaptureFPS=5.42 jpegEncodeAvgMs=42.15 sendLatencyAvgMs=2.38
 ```
 
-### Step 4: Open the Browser Viewer
+### Step 4: Open the Share Link
 
-Open **Terminal 4** and start the viewer dev server:
+The server serves the page from `web/viewer/dist`, so build it first (see Build Viewer). A share link is the server address, `#`, the session ID, a dot and a token:
 
-```bash
-cd web/viewer
-npm run dev
+```
+http://localhost:8080/#<sessionId>.<viewerToken>     to watch
+http://localhost:8080/#<sessionId>.<controlToken>    to watch and control
 ```
 
-**Expected output:**
-```
-  VITE v6.4.2  ready in 123 ms
+The easier way is to open http://localhost:8080 and choose "Create link". It replaces Step 2 and shows the command for Step 3 and both links. Browsers do not send the part after `#` to the server, so tokens stay out of its logs.
 
-  ➜  Local:   http://localhost:5173/
-  ➜  press h to show help
-```
+Until an agent shares a screen, the page shows a test card. After that it shows the screen, its size and the frame rate.
 
-### Step 5: Connect Viewer to Session
-
-1. Open http://localhost:5173 in your browser
-2. Fill in the form:
-   - **Server URL:** `ws://localhost:8080`
-   - **Session ID:** `abc123def456...` (from Step 2)
-   - **Viewer Token:** `pqr345stu678...` (from Step 2)
-3. Click **Connect**
-
-**Expected UI updates:**
-- Status changes to `connected` (green)
-- Canvas starts rendering live desktop frames
-- FPS counter shows render rate (usually 5–10 fps on Phase 1)
-- Frame dimensions display (e.g., "1920 x 1080")
+For work on the page itself, `npm run dev` serves it on http://localhost:5173 with live reload and passes requests on to a server on port 8080.
 
 ---
 
@@ -318,26 +303,35 @@ WARN: render dropped because previous frame is still decoding
 ### Test 2: Viewer Reconnect
 
 1. Ensure streaming is active
-2. Close the browser tab or press Disconnect in the overlay
+2. Close the browser tab
 3. Viewer logs (browser console):
    ```
    onclose event fired, scheduling reconnect
    ```
-4. Reopen http://localhost:5173 and reconnect
+4. Open the share link again
 5. Stream resumes from the same session
 
 ### Test 3: Multiple Viewers
 
 1. Keep Terminal 4 open with the first viewer still connected
-2. Open http://localhost:5173 in a **new browser tab** or **different browser**
-3. Fill in the same session credentials and connect
-4. Both viewers render the desktop simultaneously
-5. Server logs show:
+2. Open the share link in a **new browser tab** or **different browser**
+3. Both viewers render the desktop simultaneously
+4. Server logs show:
    ```
    msg="session telemetry"
    viewerCount=2
    framesForwarded=54  # 27 frames × 2 viewers
    ```
+
+---
+
+## End a Session
+
+```bash
+curl -X DELETE http://localhost:8080/api/sessions/{sessionId}
+```
+
+This disconnects the agent and every viewer, and cancels all tokens of the session. The answer is `204`, or `404` if the session does not exist. The agent then exits. With `API_KEY` set, send it as for the other `/api/` requests.
 
 ---
 
@@ -392,17 +386,35 @@ curl http://localhost:8080/api/sessions
 | `AGENT_TOKEN` | (required) | Agent token from `POST /api/sessions` |
 | `TARGET_FPS` | `20` | Target capture FPS (1–60) |
 | `JPEG_QUALITY` | `75` | JPEG quality (1–100) |
+| `FRAME_MODE` | `blocks` | `blocks` sends only changed parts of the screen; `full` sends the whole screen every frame |
+| `ALLOW_INPUT` | `false` | `true` lets viewers with the control token use this computer's mouse and keyboard. macOS asks for the Accessibility permission |
+
+The Rust agent in `agent-rs` reads `SERVER_URL`, `SESSION_ID`, `AGENT_TOKEN`, `ALLOW_INPUT` and, for private sessions, `SESSION_KEY`. With `EXIT_WITH_PARENT` set, it stops when its standard input closes; the Mac app uses that. To run it on Windows 10 (version 2004) or later, in PowerShell:
+
+```powershell
+$env:SERVER_URL="https://stream.example.com"; $env:SESSION_ID="..."; $env:AGENT_TOKEN="..."; cargo run --release --manifest-path agent-rs/Cargo.toml
+```
+
+The Windows version has not been tested yet. `cargo test captures -- --ignored` in `agent-rs` checks that it can capture and encode the main display. It uses the encoder that is part of Windows, which runs on the processor, and halves screens larger than 2560 × 1600. Administrator prompts cannot be seen or controlled.
+
+The Rust agent always captures up to 30 fps and takes its bit rate from the viewers' connections.
 
 ### Server Environment Variables
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SERVER_ADDR` | `:8080` | HTTP server listen address |
+| `SERVER_ADDR` | `127.0.0.1:8080`, or `:8080` with `API_KEY` | HTTP server listen address |
+| `API_KEY` | (none) | Required as `Authorization: Bearer <key>` for `/api/` and `/metrics` |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | (none) | Serve HTTPS and WSS. Use this, or a proxy with TLS, outside a trusted network: tokens and the screen are otherwise sent unencrypted |
+| `RTC_UDP_PORT` | (random) | One UDP port for all video. Set it, and open or publish that port, behind a firewall or in a container |
+| `RTC_PUBLIC_IP` | (none) | Address announced for video when the server is behind NAT or in a container |
+| `TURN_PORT` | (off) | Port, usually `3478`, that helps the two sides of a private session reach each other. Needed when they are on different networks. Open or publish it for UDP and TCP, at the address of the server itself: a web proxy cannot forward it. When a direct connection is impossible, the encrypted video passes through it and uses the server's bandwidth |
+| `VIEWER_DIR` | `web/viewer/dist` | Folder of the built page |
 | `PORT` | (unused) | Alternative to `SERVER_ADDR` |
 
 ### Viewer
 
-The viewer reads session credentials from the HTML form. No environment setup required; all configuration is done via the UI.
+The page reads the session and token from the share link. It needs no settings.
 
 ---
 
@@ -523,7 +535,7 @@ go tool pprof heap.prof
 ## Next Steps (Future Phases)
 
 - **Phase 2:** Hardware video encoding (H.264/H.265), bounded queues, token expiry
-- **Phase 3:** Multi-monitor support, keyboard/mouse input, audio
+- **Phase 3 (done):** Multi-monitor support, keyboard/mouse input
 - **Phase 4:** Audio streaming, latency optimization
 - **Phase 5:** DXGI dirty-rect capture, GPU encoding
 

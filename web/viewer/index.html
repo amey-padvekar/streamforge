@@ -3,58 +3,125 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Streamforge Viewer</title>
+    <title>StreamForge</title>
+    <link rel="icon" href="/icon.svg" type="image/svg+xml" />
   </head>
   <body>
-    <main id="app" class="viewer-page">
-      <canvas id="viewer-canvas" aria-label="Remote desktop stream"></canvas>
+    <main id="host" class="host" hidden>
+      <div class="host-main">
+        <p class="wordmark">StreamForge</p>
 
-      <div id="viewer-overlay" class="viewer-overlay">
-        <div class="viewer-stats">
-          <p>
-            Status:
-            <span id="connection-status" data-state="disconnected">disconnected</span>
-          </p>
-          <p>
-            FPS:
-            <span id="fps-value">0</span>
-          </p>
-          <p>
-            Frame:
-            <span id="dimensions-value">0 x 0</span>
-          </p>
-        </div>
-
-        <form id="connect-form" class="connect-form" autocomplete="off">
-          <label for="server-url">Server URL</label>
-          <input
-            id="server-url"
-            name="serverUrl"
-            type="text"
-            placeholder="ws://localhost:8080"
-            required
-          />
-
-          <label for="session-id">Session ID</label>
-          <input
-            id="session-id"
-            name="sessionId"
-            type="text"
-            placeholder="session id"
-            required
-          />
-
-          <label for="viewer-token">Viewer Token</label>
-          <input
-            id="viewer-token"
-            name="viewerToken"
-            type="text"
-            placeholder="viewer token"
-            required
-          />
-
-          <button id="connect-button" type="submit">Connect</button>
+        <form id="create-form">
+          <h1>Share your screen with a link</h1>
+          <p class="lead">People open it in a browser and see your screen. They install nothing.</p>
+          <fieldset>
+            <legend>Who is it for?</legend>
+            <label class="choice">
+              <input type="radio" name="mode" id="mode-group" checked />
+              <span>
+                A group
+                <small>The video goes through this server, which passes it on to everyone.</small>
+              </span>
+            </label>
+            <label class="choice">
+              <input type="radio" name="mode" id="mode-private" />
+              <span>
+                One or two people, privately
+                <small>Their computers connect directly to yours, and the server cannot see your screen. Needs a Mac.</small>
+                <small id="private-needs-https" hidden>To use this, open this page with https://.</small>
+              </span>
+            </label>
+          </fieldset>
+          <label class="choice">
+            <input id="allow-input" type="checkbox" />
+            <span>
+              Let people use my mouse and keyboard
+              <small>You get a second link for this. People with the first link can only watch.</small>
+            </span>
+          </label>
+          <div id="api-key-field" class="field" hidden>
+            <label for="api-key">API key</label>
+            <input id="api-key" type="password" autocomplete="current-password" />
+            <small>This server needs one. Ask the person who runs it.</small>
+          </div>
+          <button id="create-button" class="primary" type="submit">Create link</button>
+          <p id="create-error" class="error" role="alert"></p>
         </form>
+
+        <div id="share" hidden>
+          <h1 id="share-heading" tabindex="-1">Your link is ready</h1>
+          <ol class="steps">
+            <li>
+              <h2>Start sharing</h2>
+              <div id="systems" class="systems" role="group" aria-label="Your computer">
+                <button type="button" data-system="mac">Mac</button>
+                <button type="button" data-system="windows">Windows</button>
+              </div>
+              <div id="app">
+                <p>The first time, macOS asks to allow screen recording.</p>
+                <a id="app-link" class="button primary">Open StreamForge</a>
+                <p class="note">Nothing happens? Install the StreamForge app for Mac first, or run the command below.</p>
+              </div>
+              <p>To share without the app, run this in the StreamForge project folder:</p>
+              <div class="copy-row">
+                <textarea id="command" readonly rows="5" aria-label="Command" spellcheck="false"></textarea>
+                <button type="button" data-copy="command">Copy command</button>
+              </div>
+              <p class="note">The command contains secrets for this session. Do not send it to anyone.</p>
+            </li>
+            <li>
+              <h2>Send the link</h2>
+              <p id="local-warning" class="warning" hidden>
+                These links only work on this computer. To share with others, open this page at an address they can reach.
+              </p>
+              <label for="watch-link">To watch</label>
+              <div class="copy-row">
+                <input id="watch-link" readonly />
+                <button type="button" data-copy="watch-link">Copy link</button>
+              </div>
+              <div id="control-row" hidden>
+                <label for="control-link">To watch and control your computer</label>
+                <div class="copy-row">
+                  <input id="control-link" readonly />
+                  <button type="button" data-copy="control-link">Copy link</button>
+                </div>
+              </div>
+              <p class="note">Anyone with a link can use it. New people can join until <time id="expires"></time>.</p>
+            </li>
+          </ol>
+          <p class="note">Ending the session stops sharing, disconnects everyone and cancels its links.</p>
+          <p id="end-error" class="error" role="alert"></p>
+          <div class="share-actions">
+            <button id="end-button" type="button">End session</button>
+            <button id="new-button" type="button">Create a new link</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="monitor">
+        <div id="host-card" class="test-card">
+          <p id="host-status" class="band" role="status">No screen shared yet</p>
+        </div>
+      </div>
+    </main>
+
+    <main id="watch" class="watch" hidden>
+      <header class="bar">
+        <p class="wordmark">StreamForge</p>
+        <p id="stats" class="stats"></p>
+        <select id="display-select" aria-label="Screen to show" hidden></select>
+        <button id="control-button" type="button" hidden>Take control</button>
+        <button id="fullscreen-button" type="button">Full screen</button>
+      </header>
+      <div id="stage" class="stage">
+        <canvas id="viewer-canvas" aria-label="Shared screen"></canvas>
+        <p id="control-hint" class="hint" role="status"></p>
+        <div id="watch-card" class="test-card">
+          <div class="band" role="status">
+            <p id="watch-status">Connecting</p>
+            <p id="watch-detail" class="detail"></p>
+          </div>
+        </div>
       </div>
     </main>
     <script type="module" src="/src/main.ts"></script>

@@ -417,3 +417,18 @@ func TestDuplicateJoinBehavior(t *testing.T) {
 		t.Fatalf("duplicate viewer add should be rejected")
 	}
 }
+
+// Someone may be signing in at the moment the session ends.
+func TestEnd_LetsNobodyInAfterwards(t *testing.T) {
+	r := NewRegistry()
+	s := r.Create()
+	if !r.End(s.ID) || r.End(s.ID) {
+		t.Fatal("End must work once")
+	}
+	if s.TryAttachAgent(&websocket.Conn{}) {
+		t.Error("an agent joined an ended session")
+	}
+	if s.AddViewer("viewer-1", nil, make(chan []byte, 1)) {
+		t.Error("a viewer joined an ended session")
+	}
+}
