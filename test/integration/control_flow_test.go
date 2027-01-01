@@ -1,6 +1,8 @@
 package integration
 
 import (
+	"errors"
+	"net"
 	"testing"
 	"time"
 
@@ -158,7 +160,13 @@ func TestHandshake_RejectsHugeMessageBeforeAuth(t *testing.T) {
 	conn := dialWS(t, wsURL)
 	defer conn.Close()
 	_ = conn.WriteMessage(websocket.BinaryMessage, make([]byte, 1<<20))
-	if _, _, err := readPacket(conn, 2*time.Second); !websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
-		t.Fatalf("got %v, want message too big", err)
+	_, _, err := readPacket(conn, 2*time.Second)
+	if websocket.IsCloseError(err, websocket.CloseMessageTooBig) {
+		return
+	}
+	// Windows drops the reason when the server closes with unread data, and only reports the reset.
+	var operation *net.OpError
+	if !errors.As(err, &operation) || operation.Timeout() {
+		t.Fatalf("got %v, want message too big or a closed connection", err)
 	}
 }

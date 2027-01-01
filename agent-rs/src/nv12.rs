@@ -18,7 +18,7 @@ pub fn convert(bgra: &[u8], stride: usize, width: usize, height: usize, step: us
         for (i, (row, luma)) in rows.iter_mut().zip(luma.chunks_exact_mut(width)).enumerate() {
             let top = (y * 2 + i) * step;
             if step == 1 {
-                for (sum, pixel) in row.iter_mut().zip(bgra[top * stride..][..width * 4].chunks_exact(4)) {
+                for (sum, pixel) in row.iter_mut().zip(bgra[top * stride..][..width * 4].as_chunks::<4>().0) {
                     *sum = [pixel[0].into(), pixel[1].into(), pixel[2].into()];
                 }
             } else {
@@ -26,7 +26,7 @@ pub fn convert(bgra: &[u8], stride: usize, width: usize, height: usize, step: us
                 for line in 0..step {
                     let pixels = &bgra[(top + line) * stride..][..width * step * 4];
                     for (sum, block) in row.iter_mut().zip(pixels.chunks_exact(step * 4)) {
-                        for pixel in block.chunks_exact(4) {
+                        for pixel in block.as_chunks::<4>().0 {
                             for c in 0..3 {
                                 sum[c] += u32::from(pixel[c]);
                             }
@@ -41,8 +41,8 @@ pub fn convert(bgra: &[u8], stride: usize, width: usize, height: usize, step: us
                 *out = ((47 * r + 157 * g + 16 * b + 128) / 256 + 16) as u8;
             }
         }
-        let (upper, lower) = (rows[0].chunks_exact(2), rows[1].chunks_exact(2));
-        for (out, (upper, lower)) in chroma.chunks_exact_mut(2).zip(upper.zip(lower)) {
+        let (upper, lower) = (rows[0].as_chunks::<2>().0, rows[1].as_chunks::<2>().0);
+        for (out, (upper, lower)) in chroma.as_chunks_mut::<2>().0.iter_mut().zip(upper.iter().zip(lower)) {
             let [b, g, r] = [0, 1, 2].map(|c| ((upper[0][c] + upper[1][c] + lower[0][c] + lower[1][c]) / 4) as i32);
             out[0] = ((-26 * r - 86 * g + 112 * b + 128 + (128 << 8)) / 256) as u8;
             out[1] = ((112 * r - 102 * g - 10 * b + 128 + (128 << 8)) / 256) as u8;
@@ -58,7 +58,7 @@ mod tests {
         let stride = width * step * 4 + 12; // Rows from a graphics card are often padded.
         let mut bgra = vec![77; stride * height * step];
         for row in bgra.chunks_exact_mut(stride) {
-            for pixel in row[..width * step * 4].chunks_exact_mut(4) {
+            for pixel in row[..width * step * 4].as_chunks_mut::<4>().0 {
                 pixel[..3].copy_from_slice(&bgr);
             }
         }
@@ -81,7 +81,7 @@ mod tests {
                 let out = filled(bgr, 4, 2, step);
                 assert_eq!(out.len(), 12);
                 let near = |part: &[u8], want: u8| part.iter().all(|&v| v.abs_diff(want) <= 1);
-                let (u, v): (Vec<u8>, Vec<u8>) = out[8..].chunks_exact(2).map(|p| (p[0], p[1])).unzip();
+                let (u, v): (Vec<u8>, Vec<u8>) = out[8..].as_chunks::<2>().0.iter().map(|&[u, v]| (u, v)).unzip();
                 assert!(
                     near(&out[..8], yuv[0]) && near(&u, yuv[1]) && near(&v, yuv[2]),
                     "{name}, step {step}: {out:?}"
