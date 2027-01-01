@@ -43,6 +43,7 @@ textarea {
 }
 
 button,
+.button,
 select {
   min-height: 2.75rem;
   padding: 0 1rem;
@@ -69,6 +70,13 @@ button:disabled {
   font-weight: 650;
 }
 
+a.button {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+a.primary:hover,
 .primary:hover:enabled {
   background: #15308f;
 }
@@ -450,4 +458,12 @@ fieldset .choice {
   .monitor .test-card::after {
     transition: none;
   }
+}
+
+#app {
+  margin: 0.75rem 0 1.5rem;
+}
+
+#app .button {
+  margin: 0.75rem 0;
 }

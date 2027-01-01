@@ -6,6 +6,7 @@ Streamforge is a low-latency remote display streaming platform focused on real-t
 
 - `cmd/agent` — Go agent entrypoint (Windows and macOS, JPEG over WebSocket)
 - `agent-rs` — Rust agent (macOS, H.264 over WebRTC)
+- `apps/mac` — [Mac app](apps/mac/README.md) for the person who shares
 - `cmd/server` — streaming server entrypoint
 - `internal/agent` — capture, encoding, scheduling, input, and transport internals
 - `internal/server` — auth, metrics, routing, sessions, and transport internals
@@ -19,6 +20,7 @@ Streamforge is a low-latency remote display streaming platform focused on real-t
 ## Status
 
 Works today:
+- a Mac app that shares the screen with one click from the share page
 - share links: people watch in a browser with nothing to install, until the host ends the session
 - live screen streaming from Windows or macOS 14+ to any browser
 - hardware-encoded H.264 over WebRTC, 30 fps, with the Rust agent on macOS

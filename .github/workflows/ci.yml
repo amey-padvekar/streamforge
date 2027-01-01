@@ -37,6 +37,13 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
 
+  mac-app:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift test --package-path apps/mac
+      - run: apps/mac/build.sh
+
   viewer:
     runs-on: ubuntu-latest
     defaults:

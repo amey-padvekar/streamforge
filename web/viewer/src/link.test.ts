@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isOnlyThisComputer, parseInvite, shareCommand, shareLink } from "./link";
+import { appLink, isOnlyThisComputer, parseInvite, shareCommand, shareLink } from "./link";
 
 describe("share links", () => {
   it("carry the invite where servers do not see it", () => {
@@ -32,5 +32,15 @@ describe("share links", () => {
       '$env:SERVER_URL="https://h"; $env:SESSION_ID="s"; $env:AGENT_TOKEN="a"; $env:ALLOW_INPUT="true"; go run ./cmd/agent');
     expect(shareCommand("mac", "https://h", "s", "a", false, "k")).toBe(
       "SERVER_URL=https://h SESSION_ID=s AGENT_TOKEN=a SESSION_KEY=k cargo run --release --manifest-path agent-rs/Cargo.toml");
+  });
+
+  // The Mac app reads this link. apps/mac/Tests checks the same text.
+  it("opens the Mac app with everything it needs", () => {
+    expect(appLink("https://stream.example.com", "ab12", "cd34", true, "000102030405060708090a0b0c0d0e0f")).toBe(
+      "streamforge://share?server=https%3A%2F%2Fstream.example.com&session=ab12&token=cd34&key=000102030405060708090a0b0c0d0e0f&control=true",
+    );
+    expect(appLink("http://localhost:8080", "ab12", "cd34", false)).toBe(
+      "streamforge://share?server=http%3A%2F%2Flocalhost%3A8080&session=ab12&token=cd34",
+    );
   });
 });

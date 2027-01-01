@@ -23,6 +23,14 @@ export function isOnlyThisComputer(hostname: string): boolean {
   return hostname === "localhost" || hostname === "[::1]" || hostname.startsWith("127.");
 }
 
+/** Opens the Mac app, which asks the user before it shares the screen. */
+export function appLink(origin: string, sessionId: string, agentToken: string, allowInput: boolean, key?: string): string {
+  const query = new URLSearchParams({
+    server: origin, session: sessionId, token: agentToken, ...(key && { key }), ...(allowInput && { control: "true" }),
+  });
+  return `streamforge://share?${query}`;
+}
+
 export type System = "mac" | "windows";
 
 /** The command that shares the screen, to run in the project folder. */

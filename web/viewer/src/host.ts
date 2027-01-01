@@ -1,6 +1,6 @@
 import { element } from "./dom";
 import { deriveWatchKey, newKey } from "./private";
-import { isOnlyThisComputer, shareCommand, shareLink, type System } from "./link";
+import { appLink, isOnlyThisComputer, shareCommand, shareLink, type System } from "./link";
 
 const STORAGE_KEY = "streamforge-share";
 const STATUS_INTERVAL_MS = 2000;
@@ -51,7 +51,9 @@ export function startHostPage(): void {
   const showCommand = (): void => {
     element("systems").hidden = Boolean(share?.key);
     systemButtons.forEach((button) => button.setAttribute("aria-pressed", String(button.dataset.system === system)));
+    element("app").hidden = system !== "mac" && !share?.key;
     if (share) {
+      element<HTMLAnchorElement>("app-link").href = appLink(window.location.origin, share.sessionId, share.agentToken, share.allowInput, share.key);
       command.value = shareCommand(share.key ? "mac" : system, window.location.origin, share.sessionId, share.agentToken, share.allowInput, share.key);
     }
   };
@@ -157,7 +159,7 @@ export function startHostPage(): void {
       setStatus("Session ended. Nobody can see your screen", false);
     } catch (error) {
       console.error("ending a session failed", { errorCategory: "transport", error });
-      endError.textContent = "The session was not ended because the server did not answer. To stop sharing now, press Ctrl+C where the command runs.";
+      endError.textContent = "The session was not ended because the server did not answer. To stop sharing now, choose Stop sharing in the app, or press Ctrl+C where the command runs.";
     } finally {
       endButton.disabled = false;
     }

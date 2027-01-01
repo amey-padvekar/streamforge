@@ -389,7 +389,7 @@ curl http://localhost:8080/api/sessions
 | `FRAME_MODE` | `blocks` | `blocks` sends only changed parts of the screen; `full` sends the whole screen every frame |
 | `ALLOW_INPUT` | `false` | `true` lets viewers with the control token use this computer's mouse and keyboard. macOS asks for the Accessibility permission |
 
-The Rust agent in `agent-rs` reads `SERVER_URL`, `SESSION_ID`, `AGENT_TOKEN`, `ALLOW_INPUT` and, for private sessions, `SESSION_KEY`. It always captures up to 30 fps and takes its bit rate from the viewers' connections.
+The Rust agent in `agent-rs` reads `SERVER_URL`, `SESSION_ID`, `AGENT_TOKEN`, `ALLOW_INPUT` and, for private sessions, `SESSION_KEY`. With `EXIT_WITH_PARENT` set, it stops when its standard input closes; the Mac app uses that. It always captures up to 30 fps and takes its bit rate from the viewers' connections.
 
 ### Server Environment Variables
 

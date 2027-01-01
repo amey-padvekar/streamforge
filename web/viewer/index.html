@@ -53,16 +53,21 @@
           <ol class="steps">
             <li>
               <h2>Start sharing</h2>
-              <p>Run this in the StreamForge project folder. The first time, macOS asks to allow screen recording.</p>
               <div id="systems" class="systems" role="group" aria-label="Your computer">
                 <button type="button" data-system="mac">Mac</button>
                 <button type="button" data-system="windows">Windows</button>
               </div>
+              <div id="app">
+                <p>The first time, macOS asks to allow screen recording.</p>
+                <a id="app-link" class="button primary">Open StreamForge</a>
+                <p class="note">Nothing happens? Install the StreamForge app for Mac first, or run the command below.</p>
+              </div>
+              <p>To share without the app, run this in the StreamForge project folder:</p>
               <div class="copy-row">
                 <textarea id="command" readonly rows="5" aria-label="Command" spellcheck="false"></textarea>
                 <button type="button" data-copy="command">Copy command</button>
               </div>
-              <p class="note">The command contains a private key for this session. Do not send it to anyone.</p>
+              <p class="note">The command contains secrets for this session. Do not send it to anyone.</p>
             </li>
             <li>
               <h2>Send the link</h2>

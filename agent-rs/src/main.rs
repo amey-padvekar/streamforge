@@ -51,11 +51,26 @@ async fn main() -> Result<()> {
         },
         _ = tokio::signal::ctrl_c() => {}
         _ = terminate.recv() => {}
+        () = parent_gone() => {}
     }
     if let Some(input) = &mut input {
         input.release_all();
     }
     Ok(())
+}
+
+/// Waits until the app that started this agent quits or crashes, so that sharing never goes on without its window.
+/// The app keeps the other end of standard input open, and never writes to it.
+async fn parent_gone() {
+    if env::var("EXIT_WITH_PARENT").is_err() {
+        return std::future::pending().await;
+    }
+    let (gone, wait) = tokio::sync::oneshot::channel();
+    std::thread::spawn(move || {
+        let _ = std::io::copy(&mut std::io::stdin(), &mut std::io::sink());
+        let _ = gone.send(());
+    });
+    let _ = wait.await;
 }
 
 /// Accepts `http(s)://`, `ws(s)://` or a bare host.
