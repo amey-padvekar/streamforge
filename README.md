@@ -19,7 +19,7 @@ Streamforge is a low-latency remote display streaming platform focused on real-t
 ## Status
 
 Works today:
-- share links: people watch in a browser with nothing to install
+- share links: people watch in a browser with nothing to install, until the host ends the session
 - live screen streaming from Windows or macOS 14+ to any browser
 - hardware-encoded H.264 over WebRTC, 30 fps, with the Rust agent on macOS
 - with the Go agent: changed-block updates, adaptive speed and quality, reconnects, and catch-up for slow viewers

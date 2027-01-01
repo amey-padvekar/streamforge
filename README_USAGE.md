@@ -325,6 +325,16 @@ WARN: render dropped because previous frame is still decoding
 
 ---
 
+## End a Session
+
+```bash
+curl -X DELETE http://localhost:8080/api/sessions/{sessionId}
+```
+
+This disconnects the agent and every viewer, and cancels all tokens of the session. The answer is `204`, or `404` if the session does not exist. The agent then exits. With `API_KEY` set, send it as for the other `/api/` requests.
+
+---
+
 ## Metrics Endpoint
 
 ### Query Session Metrics

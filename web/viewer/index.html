@@ -84,8 +84,12 @@
               <p class="note">Anyone with a link can use it. New people can join until <time id="expires"></time>.</p>
             </li>
           </ol>
-          <p class="note">To stop sharing, press Ctrl+C where the command runs.</p>
-          <button id="new-button" type="button">Create a new link</button>
+          <p class="note">Ending the session stops sharing, disconnects everyone and cancels its links.</p>
+          <p id="end-error" class="error" role="alert"></p>
+          <div class="share-actions">
+            <button id="end-button" type="button">End session</button>
+            <button id="new-button" type="button">Create a new link</button>
+          </div>
         </div>
       </div>
 

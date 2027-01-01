@@ -42,10 +42,13 @@ async fn main() -> Result<()> {
 
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
-        () = agent::run(&settings, &mut input) => {
+        stop = agent::run(&settings, &mut input) => match stop {
+            agent::Stop::SessionEnded => tracing::info!("the session has ended"),
             // When its capture service restarts, macOS can leave a process unable to capture again.
-            return Err(Command::new(env::current_exe()?).args(env::args_os().skip(1)).exec()).context("restarting failed");
-        }
+            agent::Stop::CaptureBroken => {
+                return Err(Command::new(env::current_exe()?).args(env::args_os().skip(1)).exec()).context("restarting failed");
+            }
+        },
         _ = tokio::signal::ctrl_c() => {}
         _ = terminate.recv() => {}
     }

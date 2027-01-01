@@ -68,7 +68,7 @@ func main() {
 		_, _ = writer.Write([]byte("ok"))
 	})
 	mux.Handle("/api/sessions", auth.RequireAPIKey(apiKey, http.HandlerFunc(sessionHandler.HandleSessions)))
-	mux.Handle("/api/sessions/", auth.RequireAPIKey(apiKey, http.HandlerFunc(sessionHandler.HandleSessionMetrics)))
+	mux.Handle("/api/sessions/", auth.RequireAPIKey(apiKey, http.HandlerFunc(sessionHandler.HandleSession)))
 	mux.HandleFunc("/ws/session/", wsHandler.HandleSessionWS)
 	mux.Handle("/metrics", auth.RequireAPIKey(apiKey, prometheusMetrics.Handler()))
 

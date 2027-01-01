@@ -55,6 +55,17 @@ viewer.connect();
 
 Size the canvas with CSS and give it `object-fit: contain`, so that the picture keeps its shape and clicks land where they should.
 
+**End the session** from your backend when the work is done. This disconnects everyone, cancels the tokens and makes the agent exit:
+
+```js
+await fetch(`https://stream.example.com/api/sessions/${sessionId}`, {
+  method: "DELETE",
+  headers: { Authorization: `Bearer ${process.env.STREAMFORGE_API_KEY}` },
+});
+```
+
+Viewers then get the status `ended` with the reason `session_not_found`.
+
 ## Private sessions
 
 In a private session the two computers connect directly, and the StreamForge server cannot see the screen. Use it for one or two viewers. The agent must be the macOS one, and your page must use HTTPS. [ADR-004](../../docs/adr/ADR-004-private-sessions.md) explains what it does and does not protect against.

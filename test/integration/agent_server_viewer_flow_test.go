@@ -51,7 +51,7 @@ func newIntegrationHarness(t *testing.T) *integrationHarness {
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/sessions", sessionHandler.HandleSessions)
-	mux.HandleFunc("/api/sessions/", sessionHandler.HandleSessionMetrics)
+	mux.HandleFunc("/api/sessions/", sessionHandler.HandleSession)
 	mux.HandleFunc("/ws/session/", wsHandler.HandleSessionWS)
 
 	srv := httptest.NewServer(mux)

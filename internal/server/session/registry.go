@@ -90,6 +90,18 @@ func (r *Registry) Delete(id string) {
 	r.mu.Unlock()
 }
 
+// End removes the session and disconnects everyone. It reports whether the session existed.
+func (r *Registry) End(id string) bool {
+	r.mu.Lock()
+	s, exists := r.sessions[id]
+	delete(r.sessions, id)
+	r.mu.Unlock()
+	if exists {
+		s.ExpireAndClose("session ended")
+	}
+	return exists
+}
+
 func (r *Registry) List() []*Session {
 	r.mu.RLock()
 	defer r.mu.RUnlock()

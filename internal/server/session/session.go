@@ -520,7 +520,7 @@ func (s *Session) TryAttachAgent(conn *websocket.Conn) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if s.AgentConn != nil {
+	if s.AgentConn != nil || s.state == SessionStateExpired {
 		return false
 	}
 
@@ -548,7 +548,7 @@ func (s *Session) AddViewer(viewerID string, conn *websocket.Conn, outbound chan
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if _, exists := s.Viewers[viewerID]; exists {
+	if _, exists := s.Viewers[viewerID]; exists || s.state == SessionStateExpired {
 		return false
 	}
 

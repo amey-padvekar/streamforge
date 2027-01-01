@@ -292,7 +292,10 @@ fieldset .choice {
   color: #fff;
 }
 
-#new-button {
+.share-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
   margin-top: 1.5rem;
 }
 

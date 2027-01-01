@@ -52,6 +52,14 @@ func main() {
 	displaysChanged := make(chan struct{}, 1)
 	handleRemoteInput(transport, os.Getenv("ALLOW_INPUT") == "true", displaysChanged, logger)
 
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	transport.OnSessionEnded = func() {
+		logger.Info("the session has ended")
+		stop()
+	}
+
 	// Perform the initial auth handshake up front before starting scheduler loop.
 	if err := transport.Connect(); err != nil {
 		logger.Error("failed to establish initial websocket connection", "error", err)
@@ -59,9 +67,6 @@ func main() {
 	}
 
 	sch := scheduler.NewScheduler(targetFPS, jpegQuality, frameMode, transport)
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
 
 	logger.Info("streamforge agent starting",
 		"serverURL", serverURL,

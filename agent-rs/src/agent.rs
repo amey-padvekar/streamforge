@@ -17,7 +17,10 @@ use tokio::{
     task::block_in_place,
     time::{Instant, Interval, MissedTickBehavior, interval, sleep, timeout},
 };
-use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
+use tokio_tungstenite::{
+    MaybeTlsStream, WebSocketStream, connect_async,
+    tungstenite::{self, Message, http::StatusCode},
+};
 use tracing::{info, warn};
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -43,8 +46,15 @@ pub struct Settings {
     pub keys: Option<Arc<Keys>>,
 }
 
-/// Connects again whenever the connection is lost. Returns when only a new process can capture the screen.
-pub async fn run(settings: &Settings, input: &mut Option<Controller<MacInjector>>) {
+/// Why [`run`] gave up.
+pub enum Stop {
+    SessionEnded,
+    /// Only a new process can capture the screen.
+    CaptureBroken,
+}
+
+/// Connects again whenever the connection is lost.
+pub async fn run(settings: &Settings, input: &mut Option<Controller<MacInjector>>) -> Stop {
     let mut selected = None;
     let mut wait = FIRST_RETRY;
     loop {
@@ -56,18 +66,29 @@ pub async fn run(settings: &Settings, input: &mut Option<Controller<MacInjector>
         if started.elapsed() > LAST_RETRY {
             wait = FIRST_RETRY;
         }
-        let Err(error) = result else { return };
+        let Err(error) = result else { return Stop::CaptureBroken };
+        if session_ended(&error) {
+            return Stop::SessionEnded;
+        }
         warn!(error = format!("{error:#}"), retry_in = ?wait, "connection lost");
         sleep(wait).await;
         wait = (wait * 2).min(LAST_RETRY);
     }
 }
 
+async fn connect(url: &str) -> Result<Socket> {
+    let (socket, _) = timeout(REPLY_TIMEOUT, connect_async(url)).await.context("connecting timed out")??;
+    Ok(socket)
+}
+
+/// The server no longer knows the session, so trying again is useless.
+fn session_ended(error: &anyhow::Error) -> bool {
+    matches!(error.downcast_ref(), Some(tungstenite::Error::Http(response)) if response.status() == StatusCode::NOT_FOUND)
+}
+
 /// Ends with an error when the connection is lost, and without one when this process can no longer capture.
 async fn session(settings: &Settings, input: &mut Option<Controller<MacInjector>>, selected: &mut Option<u32>) -> Result<()> {
-    let (mut socket, _) = timeout(REPLY_TIMEOUT, connect_async(&settings.url))
-        .await
-        .context("connecting timed out")??;
+    let mut socket = connect(&settings.url).await?;
     sign_in(&mut socket, &settings.token).await?;
     info!("signed in");
 
@@ -403,5 +424,25 @@ mod tests {
         let id = |selected| pick(&screens, selected).unwrap().id;
         assert_eq!((id(Some(3)), id(Some(9)), id(None)), (3, 2, 2));
         assert!(pick(&[], None).is_none());
+    }
+
+    async fn refused_with(status: &'static str) -> anyhow::Error {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("ws://{}/ws/session/s", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let _ = stream.read(&mut [0; 2048]).await;
+            let reply = format!("HTTP/1.1 {status}\r\nContent-Length: 0\r\n\r\n");
+            stream.write_all(reply.as_bytes()).await.unwrap();
+        });
+        connect(&url).await.unwrap_err()
+    }
+
+    #[tokio::test]
+    async fn only_a_missing_session_is_final() {
+        assert!(session_ended(&refused_with("404 Not Found").await));
+        assert!(!session_ended(&refused_with("502 Bad Gateway").await));
+        assert!(!session_ended(&anyhow::anyhow!("the server closed the connection")));
     }
 }

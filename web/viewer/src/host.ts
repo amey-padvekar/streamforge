@@ -37,6 +37,9 @@ export function startHostPage(): void {
 
   const authorization = (key: string): HeadersInit => (key ? { Authorization: `Bearer ${key}` } : {});
 
+  const endButton = element<HTMLButtonElement>("end-button");
+  const endError = element("end-error");
+
   const setStatus = (text: string, live: boolean): void => {
     const status = element("host-status");
     if (status.textContent !== text) {
@@ -77,6 +80,7 @@ export function startHostPage(): void {
 
   const show = (next: Share | null): void => {
     share = next;
+    endError.textContent = "";
     window.clearTimeout(statusTimer);
     form.hidden = next !== null;
     element("share").hidden = next === null;
@@ -135,10 +139,35 @@ export function startHostPage(): void {
     void create();
   });
 
-  element("new-button").addEventListener("click", () => {
+  const startOver = (): void => {
     window.sessionStorage.removeItem(STORAGE_KEY);
     show(null);
     createButton.focus();
+  };
+
+  const end = async (current: Share): Promise<void> => {
+    endButton.disabled = true;
+    endError.textContent = "";
+    try {
+      const response = await fetch(`/api/sessions/${current.sessionId}`, { method: "DELETE", headers: authorization(current.apiKey) });
+      if (!response.ok && response.status !== 404) { // 404: it had already ended.
+        throw new Error(`HTTP ${response.status}`);
+      }
+      startOver();
+      setStatus("Session ended. Nobody can see your screen", false);
+    } catch (error) {
+      console.error("ending a session failed", { errorCategory: "transport", error });
+      endError.textContent = "The session was not ended because the server did not answer. To stop sharing now, press Ctrl+C where the command runs.";
+    } finally {
+      endButton.disabled = false;
+    }
+  };
+
+  element("new-button").addEventListener("click", startOver);
+  endButton.addEventListener("click", () => {
+    if (share) {
+      void end(share);
+    }
   });
 
   systemButtons.forEach((button) =>

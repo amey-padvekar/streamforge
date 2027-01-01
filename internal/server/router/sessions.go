@@ -36,6 +36,20 @@ func (h *SessionHandler) HandleSessions(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
+// HandleSession ends a session on DELETE /api/sessions/{id} and passes the rest on to HandleSessionMetrics.
+func (h *SessionHandler) HandleSession(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimPrefix(r.URL.Path, "/api/sessions/")
+	if h == nil || h.Registry == nil || r.Method != http.MethodDelete || strings.Contains(id, "/") {
+		h.HandleSessionMetrics(w, r)
+		return
+	}
+	if !h.Registry.End(id) {
+		http.Error(w, "session not found", http.StatusNotFound)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
 func (h *SessionHandler) HandleSessionMetrics(w http.ResponseWriter, r *http.Request) {
 	if h == nil || h.Registry == nil {
 		http.Error(w, "session registry is not configured", http.StatusInternalServerError)

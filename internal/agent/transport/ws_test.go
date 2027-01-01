@@ -1,6 +1,7 @@
 package transport
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -68,5 +69,27 @@ func TestOnPacket_DeliversPacketsAndDisconnect(t *testing.T) {
 	case <-disconnected:
 	case <-time.After(2 * time.Second):
 		t.Fatal("disconnect not reported")
+	}
+}
+
+func TestConnect_StopsWhenTheSessionEnded(t *testing.T) {
+	requests := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests++
+		http.Error(w, "session not found", http.StatusNotFound)
+	}))
+	defer srv.Close()
+	tr, err := NewWSTransport(srv.URL, "session", "token", 5, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tr.Close()
+	ended := 0
+	tr.OnSessionEnded = func() { ended++ }
+	if err := tr.Connect(); !errors.Is(err, ErrSessionEnded) {
+		t.Fatalf("got %v, want ErrSessionEnded", err)
+	}
+	if requests != 1 || ended != 1 {
+		t.Fatalf("%d requests and %d notices, want one of each", requests, ended)
 	}
 }

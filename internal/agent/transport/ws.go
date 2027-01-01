@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
@@ -23,6 +24,9 @@ const (
 	heartbeatInterval  = 5 * time.Second
 	heartbeatTimeout   = 15 * time.Second
 )
+
+// ErrSessionEnded means that the server no longer knows the session, so trying again is useless.
+var ErrSessionEnded = errors.New("the session has ended")
 
 type ConnectionState string
 
@@ -69,9 +73,11 @@ type WSTransport struct {
 	maxBackoff  time.Duration
 
 	// OnPacket receives INPUT and CONTROL packets. OnDisconnect runs whenever a
-	// connection ends. Set both before Connect.
-	OnPacket     func(packetType protocol.PacketType, payload []byte)
-	OnDisconnect func()
+	// connection ends. OnSessionEnded runs when the session is gone for good. Set
+	// them before Connect.
+	OnPacket       func(packetType protocol.PacketType, payload []byte)
+	OnDisconnect   func()
+	OnSessionEnded func()
 
 	logger *slog.Logger
 	dialer websocket.Dialer
@@ -230,6 +236,13 @@ func (t *WSTransport) connectWithRetry() (*websocket.Conn, error) {
 		if err == nil {
 			return conn, nil
 		}
+		if errors.Is(err, ErrSessionEnded) {
+			_ = t.setState(ConnectionStateStale, "session ended")
+			if t.OnSessionEnded != nil {
+				t.OnSessionEnded()
+			}
+			return nil, err
+		}
 		lastErr = err
 
 		if attempt == t.maxRetries {
@@ -261,8 +274,11 @@ func (t *WSTransport) connectOnce() (*websocket.Conn, error) {
 	}
 	t.mu.Unlock()
 
-	conn, _, err := t.dialer.Dial(t.wsURL, nil)
+	conn, response, err := t.dialer.Dial(t.wsURL, nil)
 	if err != nil {
+		if response != nil && response.StatusCode == http.StatusNotFound {
+			return nil, ErrSessionEnded
+		}
 		return nil, fmt.Errorf("dial failed: %w", err)
 	}
 
