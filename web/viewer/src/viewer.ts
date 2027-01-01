@@ -21,6 +21,7 @@ import {
   PACKET_TYPE_ERROR,
   PACKET_TYPE_HEARTBEAT,
   PROTOCOL_HEADER_SIZE,
+  type RelayAccess,
 } from "./protocol";
 import { proveAnswer, verifyOffer } from "./private";
 import { Renderer } from "./renderer";
@@ -373,7 +374,7 @@ export class Viewer {
           }
         } else if (message?.type === "rtc-offer") {
           if (this.key || message.proofs) {
-            void this.startDirectVideo(message.sdp, message.proofs, message.stunPort);
+            void this.startDirectVideo(message.sdp, message.proofs, message.relay);
           } else {
             void this.startVideo(message.sdp);
           }
@@ -409,7 +410,7 @@ export class Viewer {
     }
   }
 
-  private async startDirectVideo(offer: string, proofs: string[] | undefined, stunPort: number | undefined): Promise<void> {
+  private async startDirectVideo(offer: string, proofs: string[] | undefined, relay: RelayAccess | undefined): Promise<void> {
     const { key, socket } = this;
     if (key && !crypto.subtle) {
       this.reject("insecure_page");
@@ -425,7 +426,7 @@ export class Viewer {
     }
     let connected = false;
     await this.startVideo(offer, (answer) => proveAnswer(key, offer, answer), {
-      iceServers: stunPort ? [{ urls: `stun:${new URL(this.buildSessionUrl()).hostname}:${stunPort}` }] : [],
+      iceServers: relay ? [this.relayServer(relay)] : [],
       onChannel: (channel) => {
         channel.binaryType = "arraybuffer";
         channel.onmessage = ({ data }) => this.handleAgentMessage(data as ArrayBuffer);
@@ -443,6 +444,12 @@ export class Viewer {
         }
       },
     });
+  }
+
+  private relayServer({ port, username, password }: RelayAccess): RTCIceServer {
+    const address = `${new URL(this.buildSessionUrl()).hostname}:${port}`;
+    // Networks that block UDP may still allow TCP.
+    return { urls: [`stun:${address}`, `turn:${address}?transport=udp`, `turn:${address}?transport=tcp`], username, credential: password };
   }
 
   private handleAgentMessage(buffer: ArrayBuffer): void {

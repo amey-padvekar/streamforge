@@ -19,4 +19,8 @@ People who may only watch get a second key, derived from the first. The agent ta
 - A watch-only viewer working together with the server could pretend to be the agent towards other watch-only viewers.
 - Anyone who gets the link.
 
-**Consequences:** each viewer costs the sharing computer another upload, so the limit is 4. A private session never falls back to the group path; when a direct connection is impossible it ends and says so. Two computers behind routers need `STUN_PORT`, and some networks will not work until there is a relay (TURN). A relay would only carry encrypted data. Both sides stay connected to the server, and a lost server connection restarts the direct one.
+**Consequences:** each viewer costs the sharing computer another upload, so the limit is 4. A private session never falls back to the group path; when no connection is possible it ends and says so.
+
+With `TURN_PORT` the server also runs STUN and a TURN relay. WebRTC uses the relay only when nothing direct works. It carries packets that are encrypted between the two sides, so the protection above stays the same. Each introduction gets its own random password, which ends when the viewer leaves. Packets only move in memory between the two sides of one introduction, so the relay cannot be used to reach the server's network or anyone else, and no extra ports have to be open. Networks that only allow TLS on port 443 stay blocked.
+
+Both sides stay connected to the server, and a lost server connection restarts the direct one.

@@ -2,11 +2,12 @@
 
 use crate::{
     proof::{Access, Keys},
-    protocol::Control,
+    protocol::{Control, RelayAccess},
     publish::{Feedback, Frame, Publisher},
 };
 use anyhow::{Context, Result, bail};
 use bytes::BytesMut;
+use rtc::peer_connection::transport::RTCIceServer;
 use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 use tokio::{sync::mpsc, task::JoinSet};
 use tracing::{info, warn};
@@ -73,7 +74,7 @@ impl Viewers {
     }
 
     /// Starts preparing a connection. It can take seconds, so it happens in the background.
-    pub fn join(&mut self, id: String, stun_port: u16) {
+    pub fn join(&mut self, id: String, relay: Option<RelayAccess>) {
         if self.viewers.contains_key(&id) {
             return;
         }
@@ -81,11 +82,23 @@ impl Viewers {
             warn!(viewer = id, limit = MAX_VIEWERS, "too many viewers for a private session");
             return;
         }
-        let stun = (stun_port != 0).then(|| format!("stun:{}", SocketAddr::new(self.server.ip(), stun_port)));
+        let relay = relay.map(|relay| {
+            let address = SocketAddr::new(self.server.ip(), relay.port);
+            RTCIceServer {
+                // Networks that block UDP may still allow TCP.
+                urls: vec![
+                    format!("stun:{address}"),
+                    format!("turn:{address}?transport=udp"),
+                    format!("turn:{address}?transport=tcp"),
+                ],
+                username: relay.username,
+                credential: relay.password,
+            }
+        });
         let (local, events, name) = (self.local, self.events_in.clone(), id.clone());
         let mut viewer = Viewer::default();
         viewer.tasks.spawn(async move {
-            let event = match Publisher::direct(local, stun).await {
+            let event = match Publisher::direct(local, relay).await {
                 Ok((publisher, channel, offer)) => Event::Prepared(Box::new(Prepared { publisher, channel, offer })),
                 Err(error) => {
                     warn!(viewer = name, error = format!("{error:#}"), "preparing a direct connection failed");
@@ -226,8 +239,8 @@ mod tests {
     use super::*;
 
     async fn offered(viewers: &mut Viewers, id: &str) -> (String, Vec<String>) {
-        viewers.join(id.into(), 0);
-        viewers.join(id.into(), 0); // The server may say it twice.
+        viewers.join(id.into(), None);
+        viewers.join(id.into(), None); // The server may say it twice.
         let (from, Event::Prepared(prepared)) = viewers.next().await else {
             panic!("not prepared")
         };
@@ -262,8 +275,8 @@ mod tests {
         let local: SocketAddr = "127.0.0.1:0".parse().unwrap();
         let keys = Arc::new(Keys::from_hex("000102030405060708090a0b0c0d0e0f").unwrap());
         let mut viewers = Viewers::new(keys, local, local);
-        viewers.join("a".into(), 0);
-        viewers.join("b".into(), 0);
+        viewers.join("a".into(), None);
+        viewers.join("b".into(), None);
         assert_eq!(viewers.slowest("a", 2_000_000), Some(2_000_000));
         assert_eq!(viewers.slowest("b", 1_000_000), Some(1_000_000));
         assert_eq!(viewers.slowest("a", 9_000_000), None);

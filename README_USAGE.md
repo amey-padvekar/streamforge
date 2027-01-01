@@ -400,7 +400,7 @@ The Rust agent in `agent-rs` reads `SERVER_URL`, `SESSION_ID`, `AGENT_TOKEN`, `A
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | (none) | Serve HTTPS and WSS. Use this, or a proxy with TLS, outside a trusted network: tokens and the screen are otherwise sent unencrypted |
 | `RTC_UDP_PORT` | (random) | One UDP port for all video. Set it, and open or publish that port, behind a firewall or in a container |
 | `RTC_PUBLIC_IP` | (none) | Address announced for video when the server is behind NAT or in a container |
-| `STUN_PORT` | (off) | UDP port, usually `3478`, where the server tells both sides of a private session their public address. Needed when they are on different networks. Open or publish that port |
+| `TURN_PORT` | (off) | Port, usually `3478`, that helps the two sides of a private session reach each other. Needed when they are on different networks. Open or publish it for UDP and TCP, at the address of the server itself: a web proxy cannot forward it. When a direct connection is impossible, the encrypted video passes through it and uses the server's bandwidth |
 | `VIEWER_DIR` | `web/viewer/dist` | Folder of the built page |
 | `PORT` | (unused) | Alternative to `SERVER_ADDR` |
 

@@ -40,13 +40,13 @@ var codec = webrtc.RTPCodecParameters{
 type Config struct {
 	UDPPort  int    // All connections share it. 0 picks a random port for each.
 	PublicIP string // Announced instead of this computer's own addresses.
-	STUNPort int    // Told to both sides of private sessions. 0 when ServeSTUN is not running.
+	TURNPort int    // Helps the two sides of private sessions reach each other, over UDP and TCP. 0 is off.
 }
 
 // Hub holds the video of every session.
 type Hub struct {
-	api      *webrtc.API
-	stunPort int
+	api   *webrtc.API
+	relay *relay // nil when it is off.
 
 	mu    sync.Mutex
 	rooms map[*session.Session]*room
@@ -92,10 +92,17 @@ func NewHub(config Config) (*Hub, error) {
 		}
 		settings.SetICEUDPMux(mux)
 	}
+	var helper *relay
+	if config.TURNPort != 0 {
+		var err error
+		if helper, err = newRelay(fmt.Sprintf(":%d", config.TURNPort)); err != nil {
+			return nil, fmt.Errorf("listen on TURN port %d: %w", config.TURNPort, err)
+		}
+	}
 	return &Hub{
-		api:      webrtc.NewAPI(webrtc.WithMediaEngine(media), webrtc.WithInterceptorRegistry(interceptors), webrtc.WithSettingEngine(settings)),
-		stunPort: config.STUNPort,
-		rooms:    make(map[*session.Session]*room),
+		api:   webrtc.NewAPI(webrtc.WithMediaEngine(media), webrtc.WithInterceptorRegistry(interceptors), webrtc.WithSettingEngine(settings)),
+		relay: helper,
+		rooms: make(map[*session.Session]*room),
 	}, nil
 }
 
@@ -152,6 +159,9 @@ func (h *Hub) AgentLeft(s *session.Session) {
 // ViewerJoined offers the viewer the session's video, now or when it starts.
 func (h *Hub) ViewerJoined(s *session.Session, viewerID string) {
 	if s.Private {
+		if h.relay != nil {
+			h.relay.admit(viewerID)
+		}
 		h.introduce(s, viewerID)
 		return
 	}
@@ -168,6 +178,9 @@ func (h *Hub) ViewerJoined(s *session.Session, viewerID string) {
 // ViewerLeft closes the viewer's connection.
 func (h *Hub) ViewerLeft(s *session.Session, viewerID string) {
 	if s.Private {
+		if h.relay != nil {
+			h.relay.dismiss(viewerID)
+		}
 		toAgent(s, protocol.ControlMessage{Type: protocol.ControlViewerLeft, ViewerID: viewerID})
 		return
 	}

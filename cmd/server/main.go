@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"math"
-	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -41,16 +40,7 @@ func main() {
 	metrics.SetDefault(prometheusMetrics)
 	sessionHandler := router.NewSessionHandler(registry)
 	wsHandler := transport.NewWSHandler(registry)
-	stunPort := portSetting(logger, "STUN_PORT")
-	if stunPort != 0 {
-		conn, err := net.ListenPacket("udp", ":"+strconv.Itoa(stunPort))
-		if err != nil {
-			logger.Error("starting STUN failed", "error", err)
-			os.Exit(1)
-		}
-		go rtc.ServeSTUN(conn)
-	}
-	hub, err := rtc.NewHub(rtc.Config{UDPPort: portSetting(logger, "RTC_UDP_PORT"), STUNPort: stunPort, PublicIP: strings.TrimSpace(os.Getenv("RTC_PUBLIC_IP"))})
+	hub, err := rtc.NewHub(rtc.Config{UDPPort: portSetting(logger, "RTC_UDP_PORT"), TURNPort: portSetting(logger, "TURN_PORT"), PublicIP: strings.TrimSpace(os.Getenv("RTC_PUBLIC_IP"))})
 	if err != nil {
 		logger.Error("starting WebRTC failed", "error", err)
 		os.Exit(1)

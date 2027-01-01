@@ -83,7 +83,7 @@ In a private session the two computers connect directly, and the StreamForge ser
 3. Start the agent with `SESSION_KEY` set to `key`.
 4. Pass `key` to `Viewer` together with `controlToken`, or `watchKey` together with `viewerToken`.
 
-Two computers on different networks need the server's `STUN_PORT` setting. Some networks still block direct connections. Then the viewer ends with `no_direct_connection`; it never switches to sending the screen through the server.
+Two computers on different networks need the server's `TURN_PORT` setting. When their networks block a direct connection, the server passes the encrypted packets on, and still cannot see the screen. If that port is blocked too, the viewer ends with `no_direct_connection`.
 
 ## API
 

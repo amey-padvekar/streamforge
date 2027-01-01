@@ -263,7 +263,14 @@ export function decodeAuthAck(payload: Uint8Array): { canControl: boolean; viewe
 }
 
 /** The CONTROL messages a viewer can receive. */
-export type ControlMessage = { type: "displays"; displays?: DisplayInfo[] } | { type: "rtc-offer"; sdp: string; proofs?: string[]; stunPort?: number };
+/** Access to the server's STUN and TURN port, for one direct connection. */
+export interface RelayAccess {
+  port: number;
+  username: string;
+  password: string;
+}
+
+export type ControlMessage = { type: "displays"; displays?: DisplayInfo[] } | { type: "rtc-offer"; sdp: string; proofs?: string[]; relay?: RelayAccess };
 
 /** Returns the message in a CONTROL payload, or null if it is not JSON. Its type may be one this viewer does not know. */
 export function decodeControl(payload: Uint8Array): ControlMessage | null {

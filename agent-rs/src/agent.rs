@@ -162,7 +162,7 @@ async fn session(settings: &Settings, input: &mut Option<Controller<MacInjector>
                             },
                             _ => warn!("unexpected video answer"),
                         },
-                        Ok(Control::ViewerJoined { viewer_id, stun_port }) => if let Some(viewers) = &mut viewers { viewers.join(viewer_id, stun_port) },
+                        Ok(Control::ViewerJoined { viewer_id, relay }) => if let Some(viewers) = &mut viewers { viewers.join(viewer_id, relay) },
                         Ok(Control::ViewerLeft { viewer_id }) => if let Some(viewers) = &mut viewers {
                             drop_viewer(viewers, &viewer_id, input).await;
                         },

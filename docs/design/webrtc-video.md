@@ -31,4 +31,4 @@ macOS reports on the screen about every 33 ms, even when nothing changed. Its ca
 
 Link-local addresses are not offered. Each VPN and virtual interface has one, and trying them all delayed connections by seconds.
 
-The server uses a random UDP port per connection. `RTC_UDP_PORT` puts everything on one port and `RTC_PUBLIC_IP` is announced instead of private addresses, which servers behind NAT and in containers need. There is no TURN support, so networks that block UDP cannot watch.
+The server uses a random UDP port per connection. `RTC_UDP_PORT` puts everything on one port and `RTC_PUBLIC_IP` is announced instead of private addresses, which servers behind NAT and in containers need. Group sessions have no TURN support, so networks that block UDP cannot watch them. Private sessions have it, see [ADR-004](../adr/ADR-004-private-sessions.md).

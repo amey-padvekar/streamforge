@@ -35,9 +35,16 @@ type ControlMessage struct {
 	BitsPerSecond uint64        `json:"bitsPerSecond,omitempty"`
 
 	// Only in private sessions:
-	ViewerID string   `json:"viewerId,omitempty"`
-	Proofs   []string `json:"proofs,omitempty"`   // Show that the sender of an offer or answer knows the session's key.
-	STUNPort int      `json:"stunPort,omitempty"` // Where this server tells clients their public address.
+	ViewerID string       `json:"viewerId,omitempty"`
+	Proofs   []string     `json:"proofs,omitempty"` // Show that the sender of an offer or answer knows the session's key.
+	Relay    *RelayAccess `json:"relay,omitempty"`
+}
+
+// RelayAccess lets the two sides of a private session use this server's STUN and TURN port.
+type RelayAccess struct {
+	Port     int    `json:"port"`
+	Username string `json:"username"`
+	Password string `json:"password"`
 }
 
 // DisplayInfo describes one display a viewer can switch to.

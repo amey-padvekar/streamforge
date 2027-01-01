@@ -64,6 +64,14 @@ pub fn error_text(payload: &[u8]) -> String {
     format!("{}: {}", String::from_utf8_lossy(reason), String::from_utf8_lossy(detail))
 }
 
+/// Access to the server's STUN and TURN port, for one viewer's connection.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RelayAccess {
+    pub port: u16,
+    pub username: String,
+    pub password: String,
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case")]
 pub enum Control {
@@ -91,8 +99,8 @@ pub enum Control {
     #[serde(rename_all = "camelCase")]
     ViewerJoined {
         viewer_id: String,
-        #[serde(default)]
-        stun_port: u16,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        relay: Option<RelayAccess>,
     },
     #[serde(rename_all = "camelCase")]
     ViewerLeft {
@@ -248,9 +256,13 @@ mod tests {
             (
                 Control::ViewerJoined {
                     viewer_id: "viewer-1".into(),
-                    stun_port: 3478,
+                    relay: Some(RelayAccess {
+                        port: 3478,
+                        username: "viewer-1".into(),
+                        password: "p".into(),
+                    }),
                 },
-                r#"{"type":"viewer-joined","viewerId":"viewer-1","stunPort":3478}"#,
+                r#"{"type":"viewer-joined","viewerId":"viewer-1","relay":{"port":3478,"username":"viewer-1","password":"p"}}"#,
             ),
         ] {
             assert_eq!(serde_json::to_string(&message).unwrap(), json);

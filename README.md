@@ -31,7 +31,7 @@ Works today:
 
 Not tested on real hardware yet: the Windows agent, and switching between two monitors.
 
-Not built: audio, a TURN relay for networks that block UDP or direct connections, and the Rust agent for Windows.
+Not built: audio, and the Rust agent for Windows. Group sessions need UDP between the server and both sides.
 
 ## Quick start
 

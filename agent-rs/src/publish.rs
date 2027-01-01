@@ -93,15 +93,15 @@ impl Publisher {
     }
 
     /// Prepares a connection straight to a viewer, with a channel for messages in both directions.
-    pub async fn direct(local: SocketAddr, stun: Option<String>) -> Result<(Self, Arc<dyn DataChannel>, String)> {
-        let publisher = Self::prepare(local, Some(stun)).await?;
+    pub async fn direct(local: SocketAddr, helper: Option<RTCIceServer>) -> Result<(Self, Arc<dyn DataChannel>, String)> {
+        let publisher = Self::prepare(local, Some(helper)).await?;
         let channel = publisher.connection.create_data_channel("control", None).await?;
         let offer = publisher.offer().await?;
         Ok((publisher, channel, offer))
     }
 
-    /// `direct` is set for a connection to a viewer, with the STUN server to use if there is one.
-    async fn prepare(local: SocketAddr, direct: Option<Option<String>>) -> Result<Self> {
+    /// `direct` is set for a connection to a viewer, with the STUN and TURN server to use if there is one.
+    async fn prepare(local: SocketAddr, direct: Option<Option<RTCIceServer>>) -> Result<Self> {
         let codec = RTCRtpCodec {
             mime_type: MIME_TYPE_H264.to_owned(),
             clock_rate: CLOCK_RATE as u32,
@@ -134,10 +134,7 @@ impl Publisher {
                 configure_rtcp_reports(configure_nack(Registry::new(), &mut media)).with(Slot::from(14_000), FeedbackReader::default())
             }
         };
-        let ice_servers = direct.flatten().map(|stun| RTCIceServer {
-            urls: vec![stun],
-            ..Default::default()
-        });
+        let ice_servers = direct.flatten();
         let (gathered, gathered_rx) = watch::channel(false);
         let (state_tx, state) = watch::channel(RTCPeerConnectionState::New);
         let connection = PeerConnectionBuilder::new()
@@ -397,7 +394,10 @@ mod tests {
     #[tokio::test]
     async fn direct_offers_include_the_public_address() {
         let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let stun = format!("stun:{}", socket.local_addr().unwrap());
+        let stun = RTCIceServer {
+            urls: vec![format!("stun:{}", socket.local_addr().unwrap())],
+            ..Default::default()
+        };
         tokio::spawn(fake_stun(socket));
         let (publisher, _, offer) = Publisher::direct("127.0.0.1:0".parse().unwrap(), Some(stun)).await.unwrap();
         publisher.close().await;
@@ -407,7 +407,10 @@ mod tests {
     #[tokio::test]
     async fn a_silent_stun_server_does_not_prevent_an_offer() {
         let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let stun = format!("stun:{}", socket.local_addr().unwrap());
+        let stun = RTCIceServer {
+            urls: vec![format!("stun:{}", socket.local_addr().unwrap())],
+            ..Default::default()
+        };
         let started = Instant::now();
         let (publisher, _, offer) = Publisher::direct("127.0.0.1:0".parse().unwrap(), Some(stun)).await.unwrap();
         publisher.close().await;

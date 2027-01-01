@@ -64,7 +64,7 @@ const proofOf = async (offer: string, key = KEY): Promise<string> => {
   return [...new Uint8Array(signature)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 };
 const connectDirectly = async (socket: FakeSocket): Promise<[FakePeer, FakeChannel]> => {
-  socket.receive(PACKET_TYPE_CONTROL, control({ type: "rtc-offer", sdp: "the offer", proofs: [await proofOf("the offer")], stunPort: 3478 }));
+  socket.receive(PACKET_TYPE_CONTROL, control({ type: "rtc-offer", sdp: "the offer", proofs: [await proofOf("the offer")], relay: { port: 3478, username: "viewer-1", password: "p" } }));
   await vi.waitFor(() => expect(socket.controls).toHaveLength(1));
   const channel = new FakeChannel();
   FakePeer.all[0].ondatachannel?.({ channel });
@@ -93,7 +93,13 @@ describe("private session", () => {
     const socket = start(KEY);
     const [peer] = await connectDirectly(socket);
     expect(peer.offer).toBe("the offer");
-    expect(peer.configuration).toEqual({ iceServers: [{ urls: "stun:host:3478" }] });
+    expect(peer.configuration).toEqual({
+      iceServers: [{
+        urls: ["stun:host:3478", "turn:host:3478?transport=udp", "turn:host:3478?transport=tcp"],
+        username: "viewer-1",
+        credential: "p",
+      }],
+    });
     expect(socket.controls).toEqual([{ type: "rtc-answer", sdp: "the answer", proofs: [await proveAnswer(KEY, "the offer", "the answer")] }]);
   });
 
