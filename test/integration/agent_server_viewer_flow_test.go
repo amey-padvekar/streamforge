@@ -27,10 +27,11 @@ type integrationHarness struct {
 }
 
 type createSessionResponse struct {
-	SessionID   string `json:"sessionId"`
-	AgentToken  string `json:"agentToken"`
-	ViewerToken string `json:"viewerToken"`
-	WSURL       string `json:"wsUrl"`
+	SessionID    string `json:"sessionId"`
+	AgentToken   string `json:"agentToken"`
+	ViewerToken  string `json:"viewerToken"`
+	ControlToken string `json:"controlToken"`
+	WSURL        string `json:"wsUrl"`
 }
 
 func newIntegrationHarness(t *testing.T) *integrationHarness {

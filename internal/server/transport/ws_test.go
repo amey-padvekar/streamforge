@@ -756,13 +756,10 @@ func TestHandleSessionWS_DemotesViewerAfterRepeatedRateLimitAbuse(t *testing.T) 
 }
 
 func TestHandleSessionWS_DisconnectsStaleAgentAndAllowsReconnect(t *testing.T) {
-	previous := StaleThreshold
-	StaleThreshold = 200 * time.Millisecond
-	defer func() { StaleThreshold = previous }()
-
 	registry := session.NewRegistry()
 	s := registry.Create()
 	h := NewWSHandler(registry)
+	h.StaleThreshold = 200 * time.Millisecond
 
 	srv := httptest.NewServer(http.HandlerFunc(h.HandleSessionWS))
 	defer srv.Close()

@@ -34,29 +34,31 @@ func (r *Registry) Create() *Session {
 	sessionID := generateToken(16)
 	agentToken := generateToken(16)
 	viewerToken := generateToken(16)
+	controlToken := generateToken(16)
 	now := time.Now()
 
 	session := &Session{
-		ID:             sessionID,
-		AgentToken:     agentToken,
-		ViewerToken:    viewerToken,
-		TokenIssuedAt:  now,
-		TokenExpiresAt: now.Add(DefaultTokenTTL),
-		Viewers:        make(map[string]*websocket.Conn),
-		state:          SessionStatePending,
-		agentState:     ConnectionStateDisconnected,
-		agentLastSeen:  now,
-		viewerDropped:  make(map[string]uint64),
-		viewerStates:   make(map[string]ConnectionState),
-		viewerLastSeen: make(map[string]time.Time),
-		viewerRoles:    make(map[string]ViewerRole),
-		viewerControl:  make(map[string]bool),
+		ID:              sessionID,
+		AgentToken:      agentToken,
+		ViewerToken:     viewerToken,
+		ControlToken:    controlToken,
+		TokenIssuedAt:   now,
+		TokenExpiresAt:  now.Add(DefaultTokenTTL),
+		Viewers:         make(map[string]*websocket.Conn),
+		state:           SessionStatePending,
+		agentState:      ConnectionStateDisconnected,
+		agentLastSeen:   now,
+		viewerDropped:   make(map[string]uint64),
+		viewerStates:    make(map[string]ConnectionState),
+		viewerLastSeen:  make(map[string]time.Time),
+		viewerRoles:     make(map[string]ViewerRole),
+		viewerControl:   make(map[string]bool),
 		viewerGrantedBy: make(map[string]string),
 		viewerGrantedAt: make(map[string]time.Time),
 		viewerInputDrop: make(map[string]uint64),
 		inputDropReason: make(map[string]uint64),
 		viewerAbuse:     make(map[string]uint64),
-		CreatedAt:      now,
+		CreatedAt:       now,
 	}
 
 	r.mu.Lock()

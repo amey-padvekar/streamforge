@@ -20,8 +20,7 @@ import (
 const viewerOutboundQueueSize = 32
 const viewerAbuseDemotionThreshold = 5
 
-func (h *WSHandler) handleViewerConnection(s *session.Session, conn *websocket.Conn) {
-	viewerID := h.nextViewerID()
+func (h *WSHandler) handleViewerConnection(s *session.Session, conn *websocket.Conn, viewerID string, canControl bool) {
 	outbound := make(chan []byte, viewerOutboundQueueSize)
 	disconnect := make(chan struct{})
 	var writeMu sync.Mutex
@@ -45,13 +44,17 @@ func (h *WSHandler) handleViewerConnection(s *session.Session, conn *websocket.C
 		writeProtocolCloseLocked(websocket.CloseInternalServerErr, "failed to register viewer", "", "")
 		return
 	}
+	if canControl {
+		_ = s.SetViewerControlRole(viewerID, session.ViewerRoleControlEnabled, "control-token", time.Now())
+		defer h.releaseInput(s)
+	}
 	_ = s.SetViewerConnectionState(viewerID, session.ConnectionStateAuthenticated, "viewer auth handshake complete")
 	s.TouchViewerLastSeen(viewerID, time.Now())
 
 	go func() {
 		defer close(disconnect)
 		for {
-			_ = conn.SetReadDeadline(time.Now().Add(StaleThreshold))
+			_ = conn.SetReadDeadline(time.Now().Add(h.StaleThreshold))
 			messageType, packet, err := conn.ReadMessage()
 			if err != nil {
 				var netErr net.Error
@@ -59,7 +62,7 @@ func (h *WSHandler) handleViewerConnection(s *session.Session, conn *websocket.C
 					metrics.IncTransportErrors(string(session.RoleViewer), "timeout")
 					idleFor := s.ViewerIdleDuration(viewerID, time.Now())
 					_ = s.SetViewerConnectionState(viewerID, session.ConnectionStateStale, "viewer heartbeat timeout")
-					slog.Warn("viewer stale timeout", "sessionId", s.ID, "role", session.RoleViewer, "viewerId", viewerID, "frameId", 0, "packetType", protocol.PacketTypeHeartbeat, "queueDepth", len(outbound), "framesDropped", s.DroppedFrames(), "errorCategory", "timeout", "reason", "viewer_stale_timeout", "idleFor", idleFor.String(), "threshold", StaleThreshold.String())
+					slog.Warn("viewer stale timeout", "sessionId", s.ID, "role", session.RoleViewer, "viewerId", viewerID, "frameId", 0, "packetType", protocol.PacketTypeHeartbeat, "queueDepth", len(outbound), "framesDropped", s.DroppedFrames(), "errorCategory", "timeout", "reason", "viewer_stale_timeout", "idleFor", idleFor.String(), "threshold", h.StaleThreshold.String())
 					writeProtocolCloseLocked(websocket.ClosePolicyViolation, "viewer heartbeat timeout", "timeout", "viewer heartbeat timeout")
 				}
 				return
@@ -109,6 +112,7 @@ func (h *WSHandler) handleViewerConnection(s *session.Session, conn *websocket.C
 					slog.Warn("viewer input rejected", "sessionId", s.ID, "role", session.RoleViewer, "viewerId", viewerID, "frameId", int64(header.SequenceID), "packetType", header.PacketType, "queueDepth", len(outbound), "framesDropped", s.DroppedFrames(), "errorCategory", "backpressure", "reason", "input_rate_limited", "error", err)
 					if abuseCount >= viewerAbuseDemotionThreshold {
 						_ = s.SetViewerControlRole(viewerID, session.ViewerRoleViewOnly, "server-abuse-policy", time.Now())
+						h.releaseInput(s)
 						s.ClearViewerAbuse(viewerID)
 						s.RecordInputDrop(viewerID, "control_revoked_abuse")
 						metrics.IncInputDropped(s.ID, "control_revoked_abuse", 1)
@@ -217,5 +221,17 @@ func (h *WSHandler) handleViewerConnection(s *session.Session, conn *websocket.C
 				return
 			}
 		}
+	}
+}
+
+// releaseInput makes the agent let go of keys and buttons a viewer may have left held.
+func (h *WSHandler) releaseInput(s *session.Session) {
+	packet, err := protocol.BuildControlPacket(protocol.ControlMessage{Type: protocol.ControlReleaseInput})
+	if err != nil {
+		slog.Error("building release-input packet failed", "sessionId", s.ID, "errorCategory", "internal", "error", err)
+		return
+	}
+	if _, dropped := s.EnqueueInputForAgent(packet); dropped {
+		slog.Warn("release-input dropped", "sessionId", s.ID, "role", "server", "errorCategory", "backpressure")
 	}
 }

@@ -55,6 +55,8 @@ type Session struct {
 
 	AgentToken  string
 	ViewerToken string
+	// ControlToken admits a viewer that may also send input.
+	ControlToken string
 
 	TokenIssuedAt  time.Time
 	TokenExpiresAt time.Time
@@ -75,6 +77,8 @@ type Session struct {
 	// First packet each lagging viewer missed. Absent when the viewer is up to date.
 	viewerMissedFrom map[string]uint64
 	screen           screen
+	displaysPacket   []byte          // Latest display list from the agent
+	displaysPending  map[string]bool // Viewers whose queue had no room for it
 	viewerStates     map[string]ConnectionState
 	viewerLastSeen   map[string]time.Time
 	viewerRoles      map[string]ViewerRole
@@ -587,6 +591,9 @@ func (s *Session) AddViewer(viewerID string, conn *websocket.Conn, outbound chan
 	if s.screen.fullPacket != nil {
 		s.viewerMissedFrom[viewerID] = 0 // A new viewer has missed everything.
 	}
+	if s.displaysPacket != nil {
+		s.queueDisplaysLocked(viewerID, outbound)
+	}
 	s.viewerInputDrop[viewerID] = 0
 	s.viewerLastSeen[viewerID] = time.Now()
 	s.setViewerControlMetadataLocked(viewerID, ViewerRoleViewOnly, "", time.Time{})
@@ -594,6 +601,28 @@ func (s *Session) AddViewer(viewerID string, conn *websocket.Conn, outbound chan
 	s.recomputeSessionStateLocked("viewer attached")
 
 	return true
+}
+
+// SetDisplays stores the agent's display list packet and queues it for every viewer.
+func (s *Session) SetDisplays(packet []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.displaysPacket = packet
+	for viewerID, outbound := range s.viewerOutbound {
+		s.queueDisplaysLocked(viewerID, outbound)
+	}
+}
+
+func (s *Session) queueDisplaysLocked(viewerID string, outbound chan []byte) {
+	select {
+	case outbound <- s.displaysPacket:
+		delete(s.displaysPending, viewerID)
+	default: // TakeCatchUp delivers it once the queue is empty.
+		if s.displaysPending == nil {
+			s.displaysPending = make(map[string]bool)
+		}
+		s.displaysPending[viewerID] = true
+	}
 }
 
 func (s *Session) RemoveViewer(viewerID string) {
@@ -613,6 +642,7 @@ func (s *Session) RemoveViewer(viewerID string) {
 	}
 	delete(s.viewerDropped, viewerID)
 	delete(s.viewerMissedFrom, viewerID)
+	delete(s.displaysPending, viewerID)
 	delete(s.viewerLastSeen, viewerID)
 	delete(s.viewerRoles, viewerID)
 	delete(s.viewerControl, viewerID)

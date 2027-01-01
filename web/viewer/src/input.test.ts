@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { startInputCapture } from "./input";
 import {
   INPUT_EVENT_KEY_DOWN,
+  INPUT_EVENT_KEY_UP,
   INPUT_EVENT_MOUSE_MOVE,
   INPUT_EVENT_MOUSE_WHEEL,
   type InputEnvelope,
@@ -146,5 +147,57 @@ describe("input capture validation", () => {
 
     handle.stop();
     document.body.removeChild(canvas);
+  });
+
+  it("sends only the fields the server accepts", () => {
+    const canvas = document.createElement("canvas");
+    document.body.appendChild(canvas);
+    withMockRect(canvas, { left: 0, top: 0, width: 800, height: 600 });
+    const captured: InputEnvelope[] = [];
+    const handle = startInputCapture({
+      canvas,
+      viewerId: "viewer-a",
+      getRenderedFrameSize: () => ({ width: 1920, height: 1080 }),
+      onInput: (input) => captured.push(input),
+    });
+    handle.setControlEnabled(true);
+
+    dispatchPointer(canvas, "pointermove", { clientX: 100, clientY: 120 });
+    canvas.dispatchEvent(new WheelEvent("wheel", { deltaX: 1, deltaY: 2 }));
+
+    expect(Object.keys(captured[0].mouse ?? {}).sort()).toEqual(["button", "buttonsMask", "xNorm", "yNorm"]);
+    expect(Object.keys(captured[1].wheel ?? {}).sort()).toEqual(["deltaX", "deltaY"]);
+    handle.stop();
+    canvas.remove();
+  });
+
+  it("releases held keys when the canvas loses focus or control ends", () => {
+    const canvas = document.createElement("canvas");
+    document.body.appendChild(canvas);
+    const released: string[] = [];
+    const handle = startInputCapture({
+      canvas,
+      viewerId: "viewer-a",
+      onInput: (input) => {
+        if (input.eventType === INPUT_EVENT_KEY_UP) {
+          released.push(input.key?.code ?? "");
+        }
+      },
+    });
+    const press = (code: string, key: string) => window.dispatchEvent(new KeyboardEvent("keydown", { code, key }));
+    handle.setControlEnabled(true);
+
+    canvas.focus();
+    press("ShiftLeft", "Shift");
+    canvas.blur();
+    expect(released).toEqual(["ShiftLeft"]);
+
+    canvas.focus();
+    press("KeyA", "a");
+    press("Escape", "Escape");
+    expect(released).toEqual(["ShiftLeft", "KeyA"]);
+
+    handle.stop();
+    canvas.remove();
   });
 });

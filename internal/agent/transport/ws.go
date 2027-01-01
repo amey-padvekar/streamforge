@@ -68,6 +68,11 @@ type WSTransport struct {
 	baseBackoff time.Duration
 	maxBackoff  time.Duration
 
+	// OnPacket receives INPUT and CONTROL packets. OnDisconnect runs whenever a
+	// connection ends. Set both before Connect.
+	OnPacket     func(packetType protocol.PacketType, payload []byte)
+	OnDisconnect func()
+
 	logger *slog.Logger
 	dialer websocket.Dialer
 
@@ -157,6 +162,20 @@ func (t *WSTransport) Send(data []byte) error {
 	}
 
 	return fmt.Errorf("send failed")
+}
+
+// SendIfConnected writes a message on the current connection. Unlike Send it never
+// reconnects, so only the frame sender opens connections.
+func (t *WSTransport) SendIfConnected(data []byte) error {
+	t.mu.Lock()
+	conn := t.conn
+	t.mu.Unlock()
+	if conn == nil {
+		return errors.New("transport is not connected")
+	}
+	t.writeM.Lock()
+	defer t.writeM.Unlock()
+	return conn.WriteMessage(websocket.BinaryMessage, data)
 }
 
 // Close shuts down the underlying WebSocket connection.
@@ -467,6 +486,9 @@ func (t *WSTransport) runHeartbeatSender(conn *websocket.Conn, done <-chan struc
 }
 
 func (t *WSTransport) runHeartbeatReceiver(conn *websocket.Conn, done <-chan struct{}) {
+	if t.OnDisconnect != nil {
+		defer t.OnDisconnect()
+	}
 	for {
 		select {
 		case <-done:
@@ -501,6 +523,10 @@ func (t *WSTransport) runHeartbeatReceiver(conn *websocket.Conn, done <-chan str
 		switch header.PacketType {
 		case protocol.PacketTypeHeartbeat:
 			continue
+		case protocol.PacketTypeInput, protocol.PacketTypeControl:
+			if t.OnPacket != nil {
+				t.OnPacket(header.PacketType, payload)
+			}
 		case protocol.PacketTypeError:
 			errPayload, parseErr := protocol.DecodeError(payload)
 			if parseErr == nil {

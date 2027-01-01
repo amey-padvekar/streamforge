@@ -9,7 +9,7 @@ import (
 )
 
 var (
-	ErrNoActiveAgent    = errors.New("no active agent available for input routing")
+	ErrNoActiveAgent     = errors.New("no active agent available for input routing")
 	ErrInputBackpressure = errors.New("agent input queue is full")
 )
 

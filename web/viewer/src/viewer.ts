@@ -1,5 +1,10 @@
 import {
+  type DisplayInfo,
   type InputEnvelope,
+  decodeAuthAck,
+  decodeDisplays,
+  INPUT_EVENT_MONITOR_SELECT,
+  INPUT_EVENT_MOUSE_MOVE,
   extractJpegPayload,
   PACKET_TYPE_FRAME,
   PACKET_TYPE_FRAME_UPDATE,
@@ -11,6 +16,7 @@ import {
   encodeInput,
   decodeErrorPayload,
   PACKET_TYPE_ACK,
+  PACKET_TYPE_CONTROL,
   PACKET_TYPE_ERROR,
   PACKET_TYPE_HEARTBEAT,
   PROTOCOL_HEADER_SIZE,
@@ -22,6 +28,8 @@ const MAX_RECONNECT_DELAY_MS = 8000;
 const HEARTBEAT_INTERVAL_MS = 5000;
 const HEARTBEAT_TIMEOUT_MS = 15000;
 const MAX_INPUT_QUEUE_SIZE = 64;
+// The server allows 120 events a second and revokes control from viewers that keep exceeding it.
+const MOUSE_MOVE_INTERVAL_MS = 16;
 
 const VALID_TRANSITIONS: Record<ViewerConnectionState, ViewerConnectionState[]> = {
   disconnected: ["connecting"],
@@ -44,6 +52,8 @@ export interface ViewerOptions {
   viewerToken: string;
   renderer: Renderer;
   onStateChange?: (state: ViewerConnectionState) => void;
+  onControlAllowedChange?: (allowed: boolean) => void;
+  onDisplaysChange?: (displays: DisplayInfo[]) => void;
 }
 
 export class Viewer {
@@ -64,6 +74,12 @@ export class Viewer {
   private stateChangeHandler?: (state: ViewerConnectionState) => void;
   private state: ViewerConnectionState = "disconnected";
   private authed = false;
+  private viewerId = "";
+  private canControl = false;
+  private waitingMove: InputEnvelope | null = null;
+  private moveTimer: number | null = null;
+  private readonly onControlAllowedChange?: (allowed: boolean) => void;
+  private readonly onDisplaysChange?: (displays: DisplayInfo[]) => void;
   private ready = false;
 
   private logFields(overrides: Partial<Record<string, unknown>> = {}): Record<string, unknown> {
@@ -85,6 +101,8 @@ export class Viewer {
     this.viewerToken = options.viewerToken;
     this.renderer = options.renderer;
     this.stateChangeHandler = options.onStateChange;
+    this.onControlAllowedChange = options.onControlAllowedChange;
+    this.onDisplaysChange = options.onDisplaysChange;
   }
 
   connect(): void {
@@ -94,13 +112,48 @@ export class Viewer {
   }
 
   enqueueInput(input: InputEnvelope): void {
-    if (!this.ready || !this.socket || this.socket.readyState !== WebSocket.OPEN) {
-      this.bufferInput(input, "not-ready");
+    if (!this.ready || !this.canControl) {
       return;
     }
 
-    this.bufferInput(input, "burst-buffer");
+    if (input.eventType === INPUT_EVENT_MOUSE_MOVE) {
+      if (this.moveTimer !== null) {
+        this.waitingMove = input; // Only the newest position matters.
+        return;
+      }
+      this.moveTimer = window.setTimeout(() => {
+        this.moveTimer = null;
+        const move = this.waitingMove;
+        this.waitingMove = null;
+        if (move) {
+          this.enqueueInput(move);
+        }
+      }, MOUSE_MOVE_INTERVAL_MS);
+    } else if (this.waitingMove) {
+      this.sendInput(this.waitingMove);
+      this.waitingMove = null;
+    }
+    this.sendInput(input);
+  }
+
+  selectDisplay(id: string): void {
+    this.enqueueInput({
+      eventType: INPUT_EVENT_MONITOR_SELECT,
+      eventId: 1,
+      timestampNs: Math.max(1, Math.round(performance.now() * 1_000_000)),
+      viewerId: this.viewerId,
+      display: { targetMonitorId: id, viewportWidth: window.innerWidth || 1, viewportHeight: window.innerHeight || 1 },
+    });
+  }
+
+  private sendInput(input: InputEnvelope): void {
+    this.bufferInput({ ...input, viewerId: this.viewerId }, "burst-buffer");
     this.flushInputQueue();
+  }
+
+  private setCanControl(allowed: boolean): void {
+    this.canControl = allowed;
+    this.onControlAllowedChange?.(allowed);
   }
 
   disconnect(): void {
@@ -148,8 +201,6 @@ export class Viewer {
       if (socket !== this.socket) {
         return;
       }
-
-      this.reconnectAttempt = 0;
 
       // Send HELLO packet
       try {
@@ -241,8 +292,11 @@ export class Viewer {
     // If we sent AUTH, expect ACK or ERROR response
     if (this.authed && !this.ready) {
       if (packetType === PACKET_TYPE_ACK) {
+        const ack = decodeAuthAck(new Uint8Array(buffer, PROTOCOL_HEADER_SIZE));
+        this.viewerId = ack.viewerId;
         this.setState("authenticated");
         this.ready = true;
+        this.setCanControl(ack.canControl);
         this.startHeartbeatLoop();
         this.flushInputQueue();
         return;
@@ -263,6 +317,23 @@ export class Viewer {
     // After handshake, expect FRAME packets
     if (this.ready) {
       if (packetType === PACKET_TYPE_HEARTBEAT) {
+        return;
+      }
+
+      if (packetType === PACKET_TYPE_CONTROL) {
+        const displays = decodeDisplays(new Uint8Array(buffer, PROTOCOL_HEADER_SIZE));
+        if (displays) {
+          this.onDisplaysChange?.(displays);
+        }
+        return;
+      }
+
+      if (packetType === PACKET_TYPE_ERROR) {
+        const error = decodeErrorPayload(new Uint8Array(buffer, PROTOCOL_HEADER_SIZE));
+        console.warn("server reported an error", this.logFields({ packetType, errorCategory: "protocol", reason: error?.reason, detail: error?.detail }));
+        if (error?.reason === "control_revoked_abuse") {
+          this.setCanControl(false);
+        }
         return;
       }
 
@@ -306,7 +377,16 @@ export class Viewer {
   /** Reconnects after a failed render, because the server then sends the whole screen again. */
   private restartOnFailure(render: Promise<boolean>, frameId: number): void {
     const socket = this.socket;
-    render.catch((error: unknown) => {
+    render.then((drawn) => {
+      // An image that always fails must keep slowing down the retries.
+      if (drawn && socket === this.socket) {
+        this.reconnectAttempt = 0;
+      }
+    }, (error: unknown) => {
+      if (socket !== this.socket) {
+        return;
+      }
+
       console.warn("viewer render failed; reconnecting", this.logFields({ frameId, packetType: "frame", errorCategory: "internal", error }));
       this.setState("stale");
       socket?.close();
@@ -472,6 +552,7 @@ export class Viewer {
   }
 
   private dropAllQueuedInput(reason: string): void {
+    this.waitingMove = null;
     if (this.inputQueue.length === 0) {
       return;
     }

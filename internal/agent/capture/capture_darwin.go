@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"strconv"
 	"sync"
 	"unsafe"
 )
@@ -24,18 +25,23 @@ var (
 	requestPermission sync.Once
 )
 
-// Capture returns the main display as a new image, at its normal (non-Retina) resolution.
+// Capture returns the selected display as a new image, at its normal (non-Retina) resolution.
 func Capture() (*image.RGBA, error) {
 	captureMu.Lock()
 	defer captureMu.Unlock()
 
-	width, height, err := ScreenBounds()
+	display, err := Selected()
 	if err != nil {
 		return nil, err
 	}
+	id, err := strconv.ParseUint(display.ID, 10, 32)
+	if err != nil {
+		return nil, err
+	}
+	width, height := display.Bounds.Dx(), display.Bounds.Dy()
 
 	img := image.NewRGBA(image.Rect(0, 0, width, height))
-	switch status := C.sfCapture((*C.uint8_t)(unsafe.Pointer(&img.Pix[0])), C.int(width), C.int(height)); status {
+	switch status := C.sfCapture(C.uint32_t(id), (*C.uint8_t)(unsafe.Pointer(&img.Pix[0])), C.int(width), C.int(height)); status {
 	case C.SF_OK:
 		return img, nil
 	case C.SF_NO_PERMISSION:
@@ -48,14 +54,25 @@ func Capture() (*image.RGBA, error) {
 	}
 }
 
-// ScreenBounds returns the main display size at its normal (non-Retina) resolution.
-func ScreenBounds() (width, height int, err error) {
-	var w, h C.int
-	C.sfMainDisplaySize(&w, &h)
-	if w <= 0 || h <= 0 {
-		return 0, 0, errors.New("no main display found")
+// Displays lists the active displays, in points (not Retina pixels).
+func Displays() ([]Display, error) {
+	var ids [32]C.uint32_t
+	count := int(C.sfDisplays(&ids[0], C.int(len(ids))))
+	var displays []Display
+	for i, id := range ids[:count] {
+		var x, y, w, h C.int
+		C.sfDisplayBounds(id, &x, &y, &w, &h)
+		if w <= 0 || h <= 0 {
+			continue
+		}
+		displays = append(displays, Display{
+			ID:      strconv.FormatUint(uint64(id), 10),
+			Name:    fmt.Sprintf("Display %d", i+1),
+			Bounds:  image.Rect(int(x), int(y), int(x+w), int(y+h)),
+			Primary: id == C.sfMainDisplay(),
+		})
 	}
-	return int(w), int(h), nil
+	return displays, nil
 }
 
 func hasPermission() bool { return C.sfHasPermission() != 0 }

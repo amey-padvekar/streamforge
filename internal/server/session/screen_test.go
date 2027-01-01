@@ -3,6 +3,7 @@ package session
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/gorilla/websocket"
@@ -188,4 +189,35 @@ func TestScreen_BehindViewerIsNotStuckWhenAgentDetaches(t *testing.T) {
 	s.TakeCatchUp("slow")
 	s.EnqueueFrameForViewers(fullPacket(t, 512, 128, "G"))
 	wantDrawn(t, drain(ch), "full:G")
+}
+
+func TestScreen_LimitsStoredBlockBytes(t *testing.T) {
+	var s screen
+	s.store(fullPacket(t, 2560, 128, "full"))
+	image := strings.Repeat("x", 7<<20)
+	stored := func() (total int) {
+		for _, block := range s.blocks {
+			total += len(block.JPEG)
+		}
+		return total
+	}
+
+	accepted := 0
+	for column := range uint16(20) {
+		if _, ok := s.store(blockPacket(t, 2560, 128, column, image)); ok {
+			accepted++
+		}
+	}
+	if accepted != 9 || stored() > maxStoredBlockBytes {
+		t.Fatalf("accepted %d blocks holding %d bytes", accepted, stored())
+	}
+	for range 3 {
+		if _, ok := s.store(blockPacket(t, 2560, 128, 0, image)); !ok {
+			t.Fatal("replacing a stored block was rejected")
+		}
+	}
+	s.store(fullPacket(t, 2560, 128, "full"))
+	if _, ok := s.store(blockPacket(t, 2560, 128, 15, image)); !ok {
+		t.Fatal("a full frame did not free the stored blocks")
+	}
 }

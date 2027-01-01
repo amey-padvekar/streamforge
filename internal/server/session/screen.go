@@ -21,7 +21,11 @@ type screen struct {
 	fullNumber    uint64
 	width, height uint16
 	blocks        map[blockPosition]storedBlock
+	blockBytes    int // Total size of the images in blocks
 }
+
+// maxStoredBlockBytes limits what one session's blocks can hold in memory.
+const maxStoredBlockBytes = 64 << 20
 
 type blockPosition struct{ x, y uint16 }
 
@@ -33,7 +37,7 @@ type storedBlock struct {
 
 // store records a packet and returns its number.
 // It returns 0 for packets that are not frames, and false for an update that
-// does not fit the stored full frame and so must not be shown.
+// does not fit the stored full frame or the memory limit and so must not be shown.
 func (s *screen) store(packet []byte) (number uint64, ok bool) {
 	header, payload, err := protocol.ParsePacket(packet)
 	if err != nil {
@@ -50,14 +54,23 @@ func (s *screen) store(packet []byte) (number uint64, ok bool) {
 		s.fullPacket, s.fullNumber = packet, s.lastNumber
 		s.width, s.height = width, height
 		s.blocks = make(map[blockPosition]storedBlock)
+		s.blockBytes = 0
 	case protocol.PacketTypeFrameUpdate:
 		update, err := protocol.DecodeFrameUpdate(payload)
 		if err != nil || s.fullPacket == nil || update.Width != s.width || update.Height != s.height {
 			return 0, false
 		}
+		added := 0
+		for _, block := range update.Blocks {
+			added += len(block.JPEG) - len(s.blocks[blockPosition{block.X, block.Y}].JPEG)
+		}
+		if s.blockBytes+added > maxStoredBlockBytes {
+			return 0, false
+		}
 		s.lastNumber++
 		for _, block := range update.Blocks {
 			block.JPEG = slices.Clone(block.JPEG) // Do not keep the whole packet in memory.
+			s.blockBytes += len(block.JPEG) - len(s.blocks[blockPosition{block.X, block.Y}].JPEG)
 			s.blocks[blockPosition{block.X, block.Y}] = storedBlock{Block: block, quality: update.Quality, number: s.lastNumber}
 		}
 	default:
@@ -102,6 +115,7 @@ func (s *screen) since(from uint64) [][]byte {
 func (s *screen) clear() {
 	s.fullPacket = nil
 	s.blocks = nil
+	s.blockBytes = 0
 }
 
 // TakeCatchUp returns the packets a viewer missed, in drawing order, and marks it
@@ -110,10 +124,17 @@ func (s *Session) TakeCatchUp(viewerID string) [][]byte {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	from, behind := s.viewerMissedFrom[viewerID]
-	if !behind || len(s.viewerOutbound[viewerID]) > 0 {
+	if len(s.viewerOutbound[viewerID]) > 0 {
 		return nil
 	}
-	delete(s.viewerMissedFrom, viewerID)
-	return s.screen.since(from)
+	var packets [][]byte
+	if s.displaysPending[viewerID] {
+		delete(s.displaysPending, viewerID)
+		packets = append(packets, s.displaysPacket)
+	}
+	if from, behind := s.viewerMissedFrom[viewerID]; behind {
+		delete(s.viewerMissedFrom, viewerID)
+		packets = append(packets, s.screen.since(from)...)
+	}
+	return packets
 }

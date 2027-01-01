@@ -9,11 +9,10 @@
 // - No dirty rectangle tracking (the diff package compares full captures)
 // - Single-threaded blocking captures
 // - No GPU acceleration
-// - No multi-monitor support
 //
 // # macOS
 //
-// The main display is captured with ScreenCaptureKit through cgo. It needs macOS 14
+// Displays are captured with ScreenCaptureKit through cgo. It needs macOS 14
 // or later and Screen Recording permission. Images use the display's normal
 // resolution, not Retina pixels.
 //
@@ -27,6 +26,6 @@
 // - Substantially lower CPU and latency footprint
 // - Requires github.com/go-ole/go-ole and Direct3D bindings
 //
-// The Capture() and ScreenBounds() interfaces will remain stable across
+// The Capture(), Displays() and Select() interfaces will remain stable across
 // the upgrade, allowing a drop-in replacement.
 package capture

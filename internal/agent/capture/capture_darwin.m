@@ -11,26 +11,35 @@ static const int64_t kTimeoutNs = 5 * NSEC_PER_SEC;
 // Looking up displays is slow, so the filter is kept between frames.
 // The Go caller serializes access.
 static SCContentFilter *cachedFilter;
+static CGDirectDisplayID cachedDisplay;
 static int cachedWidth, cachedHeight;
 
 int sfHasPermission(void) { return CGPreflightScreenCaptureAccess(); }
 
 void sfRequestPermission(void) { CGRequestScreenCaptureAccess(); }
 
-void sfMainDisplaySize(int *width, int *height) {
-  CGRect bounds = CGDisplayBounds(CGMainDisplayID());
+int sfDisplays(uint32_t *ids, int max) {
+  uint32_t count = 0;
+  return CGGetActiveDisplayList((uint32_t)max, ids, &count) == kCGErrorSuccess ? (int)count : 0;
+}
+
+uint32_t sfMainDisplay(void) { return CGMainDisplayID(); }
+
+void sfDisplayBounds(uint32_t id, int *x, int *y, int *width, int *height) {
+  CGRect bounds = CGDisplayBounds(id);
+  *x = (int)bounds.origin.x;
+  *y = (int)bounds.origin.y;
   *width = (int)bounds.size.width;
   *height = (int)bounds.size.height;
 }
 
-static int loadFilter(void) {
+static int loadFilter(CGDirectDisplayID displayID) {
   dispatch_semaphore_t done = dispatch_semaphore_create(0);
   __block SCContentFilter *found = nil;
-  CGDirectDisplayID mainID = CGMainDisplayID();
 
   [SCShareableContent getShareableContentWithCompletionHandler:^(SCShareableContent *content, NSError *error) {
     for (SCDisplay *display in content.displays) {
-      if (display.displayID == mainID) {
+      if (display.displayID == displayID) {
         found = [[SCContentFilter alloc] initWithDisplay:display excludingWindows:@[]];
       }
     }
@@ -41,16 +50,17 @@ static int loadFilter(void) {
     return SF_TIMEOUT;
   }
   cachedFilter = found;
+  cachedDisplay = displayID;
   return found ? SF_OK : SF_FAILED;
 }
 
-int sfCapture(uint8_t *dst, int width, int height) {
+int sfCapture(uint32_t displayID, uint8_t *dst, int width, int height) {
   @autoreleasepool {
     if (!sfHasPermission()) {
       return SF_NO_PERMISSION;
     }
-    if (!cachedFilter || cachedWidth != width || cachedHeight != height) {
-      int status = loadFilter();
+    if (!cachedFilter || cachedDisplay != displayID || cachedWidth != width || cachedHeight != height) {
+      int status = loadFilter(displayID);
       if (status != SF_OK) {
         return status;
       }

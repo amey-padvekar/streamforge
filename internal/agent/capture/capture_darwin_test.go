@@ -12,10 +12,11 @@ func TestCapture_ReturnsMainDisplay(t *testing.T) {
 		t.Skip("Screen Recording permission is not granted")
 	}
 
-	width, height, err := ScreenBounds()
+	display, err := Selected()
 	if err != nil {
 		t.Fatal(err)
 	}
+	width, height := display.Bounds.Dx(), display.Bounds.Dy()
 	first, err := Capture()
 	if err != nil {
 		t.Fatal(err)

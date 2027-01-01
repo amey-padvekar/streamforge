@@ -67,6 +67,15 @@ describe("Renderer", () => {
     expect(closed).toBe(3);
   });
 
+  it("draws a block at its declared size", async () => {
+    const drawImage = vi.fn();
+    canvas.getContext = () => ({ drawImage });
+    const renderer = newRenderer();
+    await renderer.render(FULL, 512, 128);
+    await renderer.renderBlocks([{ ...block(384, 2), width: 64, height: 32 }], 512, 128);
+    expect(drawImage).toHaveBeenLastCalledWith(expect.anything(), 384, 0, 64, 32);
+  });
+
   it("keeps the newest waiting block", async () => {
     const renderer = newRenderer();
     holdDecodes = true;

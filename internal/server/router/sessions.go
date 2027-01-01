@@ -81,10 +81,11 @@ func (h *SessionHandler) handleCreateSession(w http.ResponseWriter, r *http.Requ
 	s := h.Registry.Create()
 
 	writeJSON(w, http.StatusCreated, map[string]string{
-		"sessionId":   s.ID,
-		"agentToken":  s.AgentToken,
-		"viewerToken": s.ViewerToken,
-		"wsUrl":       websocketURL(r, s.ID),
+		"sessionId":    s.ID,
+		"agentToken":   s.AgentToken,
+		"viewerToken":  s.ViewerToken,
+		"controlToken": s.ControlToken,
+		"wsUrl":        websocketURL(r, s.ID),
 	})
 }
 

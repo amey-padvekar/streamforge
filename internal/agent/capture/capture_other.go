@@ -12,5 +12,5 @@ var errUnsupported = errors.New("screen capture needs Windows, or macOS built wi
 // Capture is not supported on this platform.
 func Capture() (*image.RGBA, error) { return nil, errUnsupported }
 
-// ScreenBounds is not supported on this platform.
-func ScreenBounds() (width, height int, err error) { return 0, 0, errUnsupported }
+// Displays is not supported on this platform.
+func Displays() ([]Display, error) { return nil, errUnsupported }

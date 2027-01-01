@@ -1,6 +1,6 @@
 import "./style.css";
 import { setControlEnabled, startInputCapture, stopInputCapture, type InputCaptureHandle } from "./input";
-import { type InputEnvelope } from "./protocol";
+import { type DisplayInfo, type InputEnvelope } from "./protocol";
 import { Renderer } from "./renderer";
 import { Viewer, type ViewerConnectionState } from "./viewer";
 
@@ -51,10 +51,16 @@ controlPanel.appendChild(controlToggleButton);
 controlPanel.appendChild(controlBadge);
 connectForm.appendChild(controlPanel);
 
+const displaySelect = document.createElement("select");
+displaySelect.setAttribute("aria-label", "Display");
+displaySelect.hidden = true;
+controlPanel.appendChild(displaySelect);
+
 const renderer = new Renderer(canvas);
 let viewer: Viewer | null = null;
 let inputCapture: InputCaptureHandle | null = null;
 let isControlEnabled = false;
+let isControlAllowed = false;
 let hasCanvasFocus = false;
 
 const setConnectionState = (state: ViewerConnectionState): void => {
@@ -66,7 +72,23 @@ const setConnectionState = (state: ViewerConnectionState): void => {
   disconnectButton.disabled = !active;
 };
 
+const setControlAllowed = (allowed: boolean): void => {
+  isControlAllowed = allowed;
+  if (!allowed) {
+    setControlMode(false);
+  }
+  renderControlState();
+};
+
+const setDisplays = (displays: DisplayInfo[]): void => {
+  displaySelect.replaceChildren(...displays.map((display) =>
+    new Option(`${display.name} (${display.width} x ${display.height})`, display.id, false, display.selected)));
+  displaySelect.hidden = displays.length < 2;
+};
+
 const renderControlState = (): void => {
+  controlToggleButton.disabled = !isControlAllowed;
+  displaySelect.disabled = !isControlAllowed;
   if (isControlEnabled) {
     controlToggleButton.textContent = "Switch to View-only";
 
@@ -82,7 +104,7 @@ const renderControlState = (): void => {
   }
 
   controlToggleButton.textContent = "Enable Control";
-  controlBadge.textContent = "View-only mode";
+  controlBadge.textContent = isControlAllowed ? "View-only mode" : "View only: connect with a control token to take control";
   controlBadge.dataset.mode = "view-only";
 };
 
@@ -182,6 +204,8 @@ canvas.addEventListener("blur", () => {
   renderControlState();
 });
 
+displaySelect.addEventListener("change", () => viewer?.selectDisplay(displaySelect.value));
+
 const startViewer = (): void => {
   viewer?.disconnect();
 
@@ -190,7 +214,14 @@ const startViewer = (): void => {
     sessionId: sessionIdInput.value.trim(),
     viewerToken: viewerTokenInput.value.trim(),
     renderer,
-    onStateChange: setConnectionState,
+    onStateChange: (state) => {
+      setConnectionState(state);
+      if (state === "disconnected" || state === "stale") {
+        setControlAllowed(false);
+      }
+    },
+    onControlAllowedChange: setControlAllowed,
+    onDisplaysChange: setDisplays,
   });
 
   viewer = nextViewer;

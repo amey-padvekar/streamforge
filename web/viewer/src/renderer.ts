@@ -190,7 +190,7 @@ export class Renderer {
         this.resizeCanvasIfNeeded(full.width || bitmaps[0].width, full.height || bitmaps[0].height);
         this.ctx.drawImage(bitmaps[0], 0, 0, this.canvas.width, this.canvas.height);
       }
-      blockBitmaps.forEach((bitmap, i) => this.ctx.drawImage(bitmap, blocks[i].x, blocks[i].y));
+      blockBitmaps.forEach((bitmap, i) => this.ctx.drawImage(bitmap, blocks[i].x, blocks[i].y, blocks[i].width, blocks[i].height));
       this.renderLatency.observe(performance.now() - renderStart);
     } finally {
       bitmaps.forEach((bitmap) => bitmap.close());
