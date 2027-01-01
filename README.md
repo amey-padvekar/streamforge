@@ -18,6 +18,7 @@ Streamforge is a low-latency remote display streaming platform focused on real-t
 ## Status
 
 Works today:
+- share links: people watch in a browser with nothing to install
 - live screen streaming from Windows or macOS 14+ to any browser
 - hardware-encoded H.264 over WebRTC, 30 fps, with the Rust agent on macOS
 - with the Go agent: changed-block updates, adaptive speed and quality, reconnects, and catch-up for slow viewers
@@ -32,16 +33,13 @@ Not built: a browser SDK, audio, a TURN relay for networks that block UDP, and t
 ## Quick start
 
 ```bash
+(cd web/viewer && npm install && npm run build)
 go run ./cmd/server
-curl -X POST http://localhost:8080/api/sessions
-# macOS
-SERVER_URL=ws://localhost:8080 SESSION_ID=... AGENT_TOKEN=... ALLOW_INPUT=true cargo run --release --manifest-path agent-rs/Cargo.toml
-# Windows, or macOS without Rust
-SERVER_URL=ws://localhost:8080 SESSION_ID=... AGENT_TOKEN=... ALLOW_INPUT=true go run ./cmd/agent
-cd web/viewer && npm install && npm run dev
 ```
 
-Open the viewer and enter the session ID with the `viewerToken` to watch, or the `controlToken` to take control. [README_USAGE.md](README_USAGE.md) has the details.
+Open http://localhost:8080 and choose "Create link". The page shows the command that shares your screen and the links to send. There is one link to watch and, if you allow it, another that also controls your mouse and keyboard. Links let new people join for 30 minutes.
+
+To share with other computers, run the server where they can reach it, with `API_KEY` and TLS set. [README_USAGE.md](README_USAGE.md) has the details.
 
 <!-- portfolio:start -->
 <!-- portfolio-data

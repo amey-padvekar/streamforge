@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -55,7 +56,12 @@ func main() {
 	}
 	wsHandler.RTC = hub
 
+	viewerDir := strings.TrimSpace(os.Getenv("VIEWER_DIR"))
+	if viewerDir == "" {
+		viewerDir = filepath.Join("web", "viewer", "dist")
+	}
 	mux := http.NewServeMux()
+	mux.Handle("/", viewerPage(viewerDir))
 	mux.HandleFunc("/healthz", func(writer http.ResponseWriter, _ *http.Request) {
 		writer.WriteHeader(http.StatusOK)
 		_, _ = writer.Write([]byte("ok"))
@@ -189,6 +195,21 @@ func startSessionTelemetryLogger(ctx context.Context, registry *session.Registry
 			}
 		}
 	}()
+}
+
+// viewerPage serves the built page from dir.
+func viewerPage(dir string) http.Handler {
+	files := http.FileServer(http.Dir(dir))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := os.Stat(filepath.Join(dir, "index.html")); err != nil {
+			http.Error(w, "The page is not built. Run: cd web/viewer && npm install && npm run build. Or set VIEWER_DIR to its folder.", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		files.ServeHTTP(w, r)
+	})
 }
 
 // resolveServerAddr picks the listen address. Without an API key it defaults to

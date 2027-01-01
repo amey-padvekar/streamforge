@@ -177,7 +177,8 @@ curl -X POST http://localhost:8080/api/sessions
   "agentToken": "xyz789uvw012...",
   "viewerToken": "pqr345stu678...",
   "controlToken": "def901ghi234...",
-  "wsUrl": "ws://localhost:8080/ws/session/abc123def456..."
+  "wsUrl": "ws://localhost:8080/ws/session/abc123def456...",
+  "expiresAt": "2026-05-10T14:30:00Z"
 }
 ```
 
@@ -204,37 +205,20 @@ time=2026-05-10T14:00:05.500Z level=INFO msg="agent websocket connected" session
 time=2026-05-10T14:00:10.000Z level=INFO msg="scheduler telemetry" targetFPS=20 actualCaptureFPS=5.42 jpegEncodeAvgMs=42.15 sendLatencyAvgMs=2.38
 ```
 
-### Step 4: Open the Browser Viewer
+### Step 4: Open the Share Link
 
-Open **Terminal 4** and start the viewer dev server:
+The server serves the page from `web/viewer/dist`, so build it first (see Build Viewer). A share link is the server address, `#`, the session ID, a dot and a token:
 
-```bash
-cd web/viewer
-npm run dev
+```
+http://localhost:8080/#<sessionId>.<viewerToken>     to watch
+http://localhost:8080/#<sessionId>.<controlToken>    to watch and control
 ```
 
-**Expected output:**
-```
-  VITE v6.4.2  ready in 123 ms
+The easier way is to open http://localhost:8080 and choose "Create link". It replaces Step 2 and shows the command for Step 3 and both links. Browsers do not send the part after `#` to the server, so tokens stay out of its logs.
 
-  ➜  Local:   http://localhost:5173/
-  ➜  press h to show help
-```
+Until an agent shares a screen, the page shows a test card. After that it shows the screen, its size and the frame rate.
 
-### Step 5: Connect Viewer to Session
-
-1. Open http://localhost:5173 in your browser
-2. Fill in the form:
-   - **Server URL:** `ws://localhost:8080`
-   - **Session ID:** `abc123def456...` (from Step 2)
-   - **Viewer Token:** `pqr345stu678...` (from Step 2)
-3. Click **Connect**
-
-**Expected UI updates:**
-- Status changes to `connected` (green)
-- Canvas starts rendering live desktop frames
-- FPS counter shows render rate (usually 5–10 fps on Phase 1)
-- Frame dimensions display (e.g., "1920 x 1080")
+For work on the page itself, `npm run dev` serves it on http://localhost:5173 with live reload and passes requests on to a server on port 8080.
 
 ---
 
@@ -319,18 +303,18 @@ WARN: render dropped because previous frame is still decoding
 ### Test 2: Viewer Reconnect
 
 1. Ensure streaming is active
-2. Close the browser tab or press Disconnect in the overlay
+2. Close the browser tab
 3. Viewer logs (browser console):
    ```
    onclose event fired, scheduling reconnect
    ```
-4. Reopen http://localhost:5173 and reconnect
+4. Open the share link again
 5. Stream resumes from the same session
 
 ### Test 3: Multiple Viewers
 
 1. Keep Terminal 4 open with the first viewer still connected
-2. Open http://localhost:5173 in a **new browser tab** or **different browser**
+2. Open the share link in a **new browser tab** or **different browser**
 3. Fill in the same session credentials and connect
 4. Both viewers render the desktop simultaneously
 5. Server logs show:
@@ -407,11 +391,12 @@ The Rust agent in `agent-rs` reads `SERVER_URL`, `SESSION_ID`, `AGENT_TOKEN` and
 | `TLS_CERT_FILE`, `TLS_KEY_FILE` | (none) | Serve HTTPS and WSS. Use this, or a proxy with TLS, outside a trusted network: tokens and the screen are otherwise sent unencrypted |
 | `RTC_UDP_PORT` | (random) | One UDP port for all video. Set it, and open or publish that port, behind a firewall or in a container |
 | `RTC_PUBLIC_IP` | (none) | Address announced for video when the server is behind NAT or in a container |
+| `VIEWER_DIR` | `web/viewer/dist` | Folder of the built page |
 | `PORT` | (unused) | Alternative to `SERVER_ADDR` |
 
 ### Viewer
 
-The viewer reads session credentials from the HTML form. No environment setup required; all configuration is done via the UI.
+The page reads the session and token from the share link. It needs no settings.
 
 ---
 

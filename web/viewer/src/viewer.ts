@@ -56,6 +56,8 @@ export interface ViewerOptions {
   onStateChange?: (state: ViewerConnectionState) => void;
   onControlAllowedChange?: (allowed: boolean) => void;
   onDisplaysChange?: (displays: DisplayInfo[]) => void;
+  /** Called once when trying again cannot help, for example with "token_expired". */
+  onRejected?: (reason: string) => void;
 }
 
 export class Viewer {
@@ -82,6 +84,7 @@ export class Viewer {
   private moveTimer: number | null = null;
   private readonly onControlAllowedChange?: (allowed: boolean) => void;
   private readonly onDisplaysChange?: (displays: DisplayInfo[]) => void;
+  private readonly onRejected?: (reason: string) => void;
   private ready = false;
   private video: VideoReceiver | null = null;
 
@@ -106,6 +109,7 @@ export class Viewer {
     this.stateChangeHandler = options.onStateChange;
     this.onControlAllowedChange = options.onControlAllowedChange;
     this.onDisplaysChange = options.onDisplaysChange;
+    this.onRejected = options.onRejected;
   }
 
   connect(): void {
@@ -202,10 +206,12 @@ export class Viewer {
     socket.binaryType = "arraybuffer";
     this.socket = socket;
 
+    let opened = false;
     socket.onopen = () => {
       if (socket !== this.socket) {
         return;
       }
+      opened = true;
 
       // Send HELLO packet
       try {
@@ -241,6 +247,9 @@ export class Viewer {
       }
 
       this.scheduleReconnect();
+      if (!opened) {
+        void this.checkSessionExists();
+      }
     };
 
     socket.onmessage = (event) => {
@@ -253,6 +262,23 @@ export class Viewer {
         this.handleBinaryMessage(event.data);
       }
     };
+  }
+
+  private reject(reason: string): void {
+    this.disconnect();
+    this.onRejected?.(reason);
+  }
+
+  /** Browsers hide why a WebSocket did not open, so ask with a normal request. */
+  private async checkSessionExists(): Promise<void> {
+    try {
+      const { status } = await fetch(this.buildSessionUrl().replace(/^ws/, "http"));
+      if (status === 404 && this.shouldReconnect && !this.ready) {
+        this.reject("session_not_found");
+      }
+    } catch {
+      // The server cannot be reached. The next attempt is already planned.
+    }
   }
 
   private handleBinaryMessage(buffer: ArrayBuffer): void {
@@ -310,6 +336,10 @@ export class Viewer {
         const payload = new Uint8Array(buffer, PROTOCOL_HEADER_SIZE);
         const error = decodeErrorPayload(payload);
         console.error("server rejected AUTH", this.logFields({ packetType, errorCategory: "auth", reason: error?.reason, detail: error?.detail }));
+        if (error?.reason === "token_expired" || error?.reason === "auth_rejected") {
+          this.reject(error.reason);
+          return;
+        }
         this.setState("stale");
         if (this.socket) {
           this.socket.close();

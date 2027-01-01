@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"time"
 
 	"streamforge/internal/server/session"
 )
@@ -66,9 +67,11 @@ func (h *SessionHandler) HandleSessionMetrics(w http.ResponseWriter, r *http.Req
 	}
 
 	metrics := s.MetricsSnapshot()
+	hasAgent, _ := s.ConnectionState()
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"sessionId":       sessionID,
+		"hasAgent":        hasAgent,
 		"framesReceived":  metrics.FramesReceived,
 		"framesForwarded": metrics.FramesForwarded,
 		"framesDropped":   metrics.FramesDropped,
@@ -79,6 +82,7 @@ func (h *SessionHandler) HandleSessionMetrics(w http.ResponseWriter, r *http.Req
 
 func (h *SessionHandler) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	s := h.Registry.Create()
+	_, expiresAt := s.TokenMetadata()
 
 	writeJSON(w, http.StatusCreated, map[string]string{
 		"sessionId":    s.ID,
@@ -86,6 +90,7 @@ func (h *SessionHandler) handleCreateSession(w http.ResponseWriter, r *http.Requ
 		"viewerToken":  s.ViewerToken,
 		"controlToken": s.ControlToken,
 		"wsUrl":        websocketURL(r, s.ID),
+		"expiresAt":    expiresAt.UTC().Format(time.RFC3339),
 	})
 }
 

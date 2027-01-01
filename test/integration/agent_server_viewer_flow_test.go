@@ -343,6 +343,7 @@ func TestAgentViewerFlow_DropCountersAndReconnectHandling(t *testing.T) {
 		t.Fatalf("write reconnect verification frame: %v", err)
 	}
 
+	receive(t, reconnectViewer, protocol.PacketTypeControl) // The empty display list from when the first agent left.
 	hdr, _, err := readPacket(reconnectViewer, 2*time.Second)
 	if err != nil {
 		t.Fatalf("read reconnect verification frame: %v", err)

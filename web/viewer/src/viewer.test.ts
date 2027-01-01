@@ -99,6 +99,7 @@ let video: FakeVideo;
 let viewer: Viewer;
 const onControlAllowedChange = vi.fn();
 const onDisplaysChange = vi.fn();
+const onRejected = vi.fn();
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -108,6 +109,7 @@ beforeEach(() => {
   vi.spyOn(console, "debug").mockImplementation(() => {});
   onControlAllowedChange.mockClear();
   onDisplaysChange.mockClear();
+  onRejected.mockClear();
   sockets.length = 0;
   FakePeer.all.length = 0;
   vi.stubGlobal("RTCPeerConnection", FakePeer);
@@ -123,6 +125,7 @@ beforeEach(() => {
     renderer: { render, drawVideo, getDroppedFrames: () => 0 } as unknown as Renderer,
     onControlAllowedChange,
     onDisplaysChange,
+    onRejected,
   });
   viewer.connect();
 });
@@ -166,6 +169,31 @@ describe("Viewer", () => {
 
     sockets[0].close();
     expect(FakePeer.all[1].closed).toBe(true);
+  });
+
+  it("stops and says why when the server refuses the token", async () => {
+    sockets[0].onopen?.();
+    sockets[0].receive(PACKET_TYPE_ACK, [1]);
+    sockets[0].receive(PACKET_TYPE_ERROR, [13, ...text("token_expired"), 0, 0]);
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onRejected).toHaveBeenCalledWith("token_expired");
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("stops when the session does not exist", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => ({ status: 404 })));
+    sockets[0].close();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect(onRejected).toHaveBeenCalledWith("session_not_found");
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("keeps trying when the server is down", async () => {
+    vi.stubGlobal("fetch", vi.fn(() => Promise.reject(new TypeError("failed"))));
+    sockets[0].close();
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(onRejected).not.toHaveBeenCalled();
+    expect(sockets).toHaveLength(2);
   });
 
   it("reconnects when an offer cannot be used", async () => {

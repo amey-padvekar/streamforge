@@ -132,6 +132,16 @@ func TestDisplays_ReachCurrentAndLaterViewers(t *testing.T) {
 	}
 }
 
+func TestDisplays_EmptyWhenTheAgentLeaves(t *testing.T) {
+	created, wsURL, agent := startControlSession(t)
+	viewer, _ := joinViewer(t, wsURL, created.ViewerToken)
+	_ = agent.Close()
+	message, err := protocol.DecodeControl(receive(t, viewer, protocol.PacketTypeControl))
+	if err != nil || message.Type != protocol.ControlDisplays || len(message.Displays) != 0 {
+		t.Fatalf("got %+v, %v; want an empty display list", message, err)
+	}
+}
+
 func TestAgentCannotSendOtherControlMessages(t *testing.T) {
 	_, _, agent := startControlSession(t)
 	payload, err := protocol.EncodeControl(protocol.ControlMessage{Type: protocol.ControlReleaseInput})
