@@ -146,13 +146,13 @@ go run ./cmd/server
 
 **Expected output:**
 ```
-time=2026-05-10T14:00:00.000Z level=INFO msg="streamforge server starting" addr=:8080
+time=2026-05-10T14:00:00.000Z level=INFO msg="streamforge server starting" addr=127.0.0.1:8080 tls=false
 ```
 
-The server listens on `http://localhost:8080` by default. Override with:
+Without an `API_KEY` the server accepts connections from this computer only. To use other computers, set a key, and send it as `Authorization: Bearer <key>` when you create a session:
 
 ```bash
-SERVER_ADDR=:9000 go run ./cmd/server
+API_KEY=choose-a-secret go run ./cmd/server
 ```
 
 ### Step 2: Create a Session
@@ -176,11 +176,12 @@ curl -X POST http://localhost:8080/api/sessions
   "sessionId": "abc123def456...",
   "agentToken": "xyz789uvw012...",
   "viewerToken": "pqr345stu678...",
+  "controlToken": "def901ghi234...",
   "wsUrl": "ws://localhost:8080/ws/session/abc123def456..."
 }
 ```
 
-**Save these values** — you'll need them for the agent and viewer.
+**Save these values** — you'll need them for the agent and viewer. The viewer token only allows watching. The control token also allows mouse, keyboard and display switching, so share it with care.
 
 ### Step 3: Start the Agent
 
@@ -393,12 +394,15 @@ curl http://localhost:8080/api/sessions
 | `TARGET_FPS` | `20` | Target capture FPS (1–60) |
 | `JPEG_QUALITY` | `75` | JPEG quality (1–100) |
 | `FRAME_MODE` | `blocks` | `blocks` sends only changed parts of the screen; `full` sends the whole screen every frame |
+| `ALLOW_INPUT` | `false` | `true` lets viewers with the control token use this computer's mouse and keyboard. macOS asks for the Accessibility permission |
 
 ### Server Environment Variables
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `SERVER_ADDR` | `:8080` | HTTP server listen address |
+| `SERVER_ADDR` | `127.0.0.1:8080`, or `:8080` with `API_KEY` | HTTP server listen address |
+| `API_KEY` | (none) | Required as `Authorization: Bearer <key>` for `/api/` and `/metrics` |
+| `TLS_CERT_FILE`, `TLS_KEY_FILE` | (none) | Serve HTTPS and WSS. Use this, or a proxy with TLS, outside a trusted network: tokens and the screen are otherwise sent unencrypted |
 | `PORT` | (unused) | Alternative to `SERVER_ADDR` |
 
 ### Viewer
@@ -524,7 +528,7 @@ go tool pprof heap.prof
 ## Next Steps (Future Phases)
 
 - **Phase 2:** Hardware video encoding (H.264/H.265), bounded queues, token expiry
-- **Phase 3:** Multi-monitor support, keyboard/mouse input, audio
+- **Phase 3 (done):** Multi-monitor support, keyboard/mouse input
 - **Phase 4:** Audio streaming, latency optimization
 - **Phase 5:** DXGI dirty-rect capture, GPU encoding
 

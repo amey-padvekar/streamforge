@@ -14,18 +14,29 @@ Streamforge is a low-latency remote display streaming platform focused on real-t
 - `docs/adr` — architectural decision records
 - `docs/explanations` — supporting explanatory docs
 
-## Phase 0 status
+## Status
 
-Current scaffolding provides:
-- initial Go module setup
-- minimal agent and server binaries
-- frontend viewer workspace scaffold
-- ADR/documentation structure
-- baseline ignore and editor conventions
+Works today:
+- live screen streaming from Windows or macOS 14+ to any browser
+- changed-block updates, adaptive speed and quality, reconnects, and catch-up for slow viewers
+- remote mouse and keyboard, for viewers with the control token and agents started with `ALLOW_INPUT=true`
+- switching between displays
+- API key, TLS, structured logs and Prometheus metrics
 
-## Next steps
+Not tested on real hardware yet: the Windows agent, and switching between two monitors.
 
-Follow [docs/design/streamforge-implementation-plan.md](docs/design/streamforge-implementation-plan.md) starting with Phase 1 to implement session bootstrap, WebSocket streaming, Windows capture, and browser rendering.
+Not built: a browser SDK, audio, and video codecs such as H.264.
+
+## Quick start
+
+```bash
+go run ./cmd/server
+curl -X POST http://localhost:8080/api/sessions
+SERVER_URL=ws://localhost:8080 SESSION_ID=... AGENT_TOKEN=... ALLOW_INPUT=true go run ./cmd/agent
+cd web/viewer && npm install && npm run dev
+```
+
+Open the viewer and enter the session ID with the `viewerToken` to watch, or the `controlToken` to take control. [README_USAGE.md](README_USAGE.md) has the details.
 
 <!-- portfolio:start -->
 <!-- portfolio-data
