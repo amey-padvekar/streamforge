@@ -221,3 +221,32 @@ func TestScreen_LimitsStoredBlockBytes(t *testing.T) {
 		t.Fatal("a full frame did not free the stored blocks")
 	}
 }
+
+func TestScreen_LimitsStoredBlockBytesWhenAnUpdateRepeatsABlock(t *testing.T) {
+	var s screen
+	s.store(fullPacket(t, 2560, 128, "full"))
+	image := strings.Repeat("x", 7<<20)
+	for column := range uint16(9) {
+		s.store(blockPacket(t, 2560, 128, column, image))
+	}
+
+	block := protocol.Block{Width: 128, Height: 128, JPEG: []byte("x")}
+	repeated, last, added := block, block, block
+	last.JPEG = []byte(image)
+	added.X, added.JPEG = 9*128, []byte(image[:1<<20-100])
+	full := added
+	full.X = 10 * 128
+	s.store(buildUpdate(t, full))
+	if _, ok := s.store(buildUpdate(t, repeated, last, added)); ok {
+		t.Fatalf("accepted an update that stores %d bytes, limit %d", s.blockBytes, maxStoredBlockBytes)
+	}
+}
+
+func buildUpdate(t *testing.T, blocks ...protocol.Block) []byte {
+	t.Helper()
+	packets, err := protocol.BuildFrameUpdatePackets(1, protocol.FrameUpdate{Width: 2560, Height: 128, Quality: 75, Blocks: blocks})
+	if err != nil || len(packets) != 1 {
+		t.Fatalf("%d packets, error %v; want 1", len(packets), err)
+	}
+	return packets[0]
+}

@@ -4,7 +4,9 @@ import {
   INPUT_EVENT_KEY_DOWN,
   INPUT_EVENT_KEY_UP,
   INPUT_EVENT_MOUSE_MOVE,
+  INPUT_EVENT_MOUSE_UP,
   INPUT_EVENT_MOUSE_WHEEL,
+  MOUSE_BUTTON_LEFT,
   type InputEnvelope,
 } from "./protocol";
 
@@ -198,6 +200,36 @@ describe("input capture validation", () => {
     expect(released).toEqual(["ShiftLeft", "KeyA"]);
 
     handle.stop();
+    canvas.remove();
+  });
+
+  it("releases a held mouse button, where the pointer is, when control ends during a drag", () => {
+    const canvas = document.createElement("canvas");
+    document.body.appendChild(canvas);
+    withMockRect(canvas, { left: 0, top: 0, width: 800, height: 600 });
+    const released: InputEnvelope["mouse"][] = [];
+    const handle = startInputCapture({
+      canvas,
+      viewerId: "viewer-a",
+      onInput: (input) => {
+        if (input.eventType === INPUT_EVENT_MOUSE_UP) {
+          released.push(input.mouse);
+        }
+      },
+    });
+    handle.setControlEnabled(true);
+
+    dispatchPointer(canvas, "pointerdown", { clientX: 80, clientY: 60, buttons: 1 });
+    dispatchPointer(canvas, "pointermove", { clientX: 400, clientY: 300, buttons: 1 });
+    window.dispatchEvent(new KeyboardEvent("keydown", { code: "Escape", key: "Escape" }));
+    dispatchPointer(canvas, "pointerup", { clientX: 400, clientY: 300 });
+    expect(released).toEqual([{ xNorm: 0.5, yNorm: 0.5, button: MOUSE_BUTTON_LEFT, buttonsMask: 0 }]);
+
+    handle.setControlEnabled(true);
+    dispatchPointer(canvas, "pointerdown", { clientX: 80, clientY: 60, buttons: 1 });
+    dispatchPointer(canvas, "pointerup", { clientX: 80, clientY: 60 });
+    handle.stop();
+    expect(released).toHaveLength(2); // A button that was already released is not released again.
     canvas.remove();
   });
 });

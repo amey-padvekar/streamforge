@@ -61,8 +61,15 @@ func (s *screen) store(packet []byte) (number uint64, ok bool) {
 			return 0, false
 		}
 		added := 0
+		sizes := make(map[blockPosition]int) // An update can hold the same block twice.
 		for _, block := range update.Blocks {
-			added += len(block.JPEG) - len(s.blocks[blockPosition{block.X, block.Y}].JPEG)
+			position := blockPosition{block.X, block.Y}
+			replaced, repeated := sizes[position]
+			if !repeated {
+				replaced = len(s.blocks[position].JPEG)
+			}
+			added += len(block.JPEG) - replaced
+			sizes[position] = len(block.JPEG)
 		}
 		if s.blockBytes+added > maxStoredBlockBytes {
 			return 0, false

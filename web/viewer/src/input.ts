@@ -45,6 +45,8 @@ export function startInputCapture(options: InputCaptureOptions): InputCaptureHan
   let eventId = 0;
   let hasFocus = false;
   const heldKeys = new Map<string, string>(); // code to key
+  const heldButtons = new Set<number>();
+  let lastPoint: NormalizedPoint = { xNorm: 0, yNorm: 0 };
 
   if (canvas.tabIndex < 0) {
     canvas.tabIndex = 0;
@@ -64,10 +66,12 @@ export function startInputCapture(options: InputCaptureOptions): InputCaptureHan
     });
   };
 
-  /** Without focus the key-up events never arrive, so send them now. */
-  const releaseHeldKeys = (): void => {
+  /** Without focus or control the release events are missed, so send them now. */
+  const releaseHeldInput = (): void => {
     heldKeys.forEach((key, code) => emitInput({ eventType: INPUT_EVENT_KEY_UP, key: { code, key, modifiers: 0 } }));
     heldKeys.clear();
+    heldButtons.forEach((button) => emitInput({ eventType: INPUT_EVENT_MOUSE_UP, mouse: { ...lastPoint, button, buttonsMask: 0 } }));
+    heldButtons.clear();
   };
 
   const getDisplayedFrameRect = (): DisplayedFrameRect | null => {
@@ -138,6 +142,7 @@ export function startInputCapture(options: InputCaptureOptions): InputCaptureHan
       return;
     }
 
+    lastPoint = point;
     emitInput({
       eventType: INPUT_EVENT_MOUSE_MOVE,
       mouse: {
@@ -167,6 +172,8 @@ export function startInputCapture(options: InputCaptureOptions): InputCaptureHan
       return;
     }
 
+    lastPoint = point;
+    heldButtons.add(mapPointerButton(event.button));
     emitInput({
       eventType: INPUT_EVENT_MOUSE_DOWN,
       mouse: {
@@ -188,6 +195,7 @@ export function startInputCapture(options: InputCaptureOptions): InputCaptureHan
       return;
     }
 
+    heldButtons.delete(mapPointerButton(event.button));
     emitInput({
       eventType: INPUT_EVENT_MOUSE_UP,
       mouse: {
@@ -222,7 +230,7 @@ export function startInputCapture(options: InputCaptureOptions): InputCaptureHan
 
     if (event.key === "Escape") {
       event.preventDefault();
-      releaseHeldKeys();
+      releaseHeldInput();
       controlEnabled = false;
       onControlEnabledChange?.(false);
       return;
@@ -271,12 +279,12 @@ export function startInputCapture(options: InputCaptureOptions): InputCaptureHan
 
   const onCanvasBlur = (): void => {
     hasFocus = false;
-    releaseHeldKeys();
+    releaseHeldInput();
   };
 
   const onWindowBlur = (): void => {
     hasFocus = false;
-    releaseHeldKeys();
+    releaseHeldInput();
   };
 
   const wheelOptions: AddEventListenerOptions = { passive: false };
@@ -297,7 +305,7 @@ export function startInputCapture(options: InputCaptureOptions): InputCaptureHan
       return;
     }
 
-    releaseHeldKeys();
+    releaseHeldInput();
     stopped = true;
     canvas.removeEventListener("pointermove", onPointerMove);
     canvas.removeEventListener("pointerdown", onPointerDown);
@@ -316,7 +324,7 @@ export function startInputCapture(options: InputCaptureOptions): InputCaptureHan
       return;
     }
 
-    releaseHeldKeys();
+    releaseHeldInput();
     controlEnabled = enabled;
     onControlEnabledChange?.(enabled);
   };

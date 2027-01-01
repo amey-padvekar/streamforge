@@ -794,6 +794,36 @@ func TestHandleSessionWS_DisconnectsStaleAgentAndAllowsReconnect(t *testing.T) {
 	}
 }
 
+// A new agent can connect as soon as the old one is detached. Cleanup after that would hit the new agent.
+func TestHandleSessionWS_FinishesAgentCleanupBeforeAnotherCanConnect(t *testing.T) {
+	registry := session.NewRegistry()
+	s := registry.Create()
+	srv := httptest.NewServer(http.HandlerFunc(NewWSHandler(registry).HandleSessionWS))
+	defer srv.Close()
+	wsURL := "ws" + strings.TrimPrefix(srv.URL, "http") + "/ws/session/" + s.ID
+
+	for range 200 {
+		agent, _, err := websocket.DefaultDialer.Dial(wsURL, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := performHandshake(t, agent, "agent", s.AgentToken); err != nil {
+			t.Fatal(err)
+		}
+		_ = agent.Close()
+
+		deadline := time.Now().Add(5 * time.Second)
+		for attached := true; attached; attached, _ = s.ConnectionState() {
+			if time.Now().After(deadline) {
+				t.Fatal("agent was not detached")
+			}
+		}
+		if state := s.AgentConnectionState(); state != session.ConnectionStateDisconnected {
+			t.Fatalf("agent detached while still %s", state)
+		}
+	}
+}
+
 func TestHandleSessionWS_RejectsDuplicateAgentJoinConsistently(t *testing.T) {
 	registry := session.NewRegistry()
 	s := registry.Create()

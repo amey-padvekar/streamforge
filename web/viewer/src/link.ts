@@ -42,7 +42,8 @@ export function shareCommand(
     ["SESSION_ID", sessionId],
     ["AGENT_TOKEN", agentToken],
     ...(key ? [["SESSION_KEY", key] as [string, string]] : []),
-    ...(allowInput ? [["ALLOW_INPUT", "true"] as [string, string]] : []),
+    // Always set: the terminal may still hold "true" from an earlier command.
+    ["ALLOW_INPUT", String(allowInput)],
   ];
   return system === "mac"
     ? `${settings.map(([name, value]) => `${name}=${value}`).join(" ")} cargo run --release --manifest-path agent-rs/Cargo.toml`

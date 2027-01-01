@@ -63,15 +63,16 @@ func (h *WSHandler) handleAgentConnection(s *session.Session, conn *websocket.Co
 	framesReceived := 0
 	defer func() {
 		s.ClearAgentInputQueue(inputQueue)
-		// An empty list tells viewers that no screen is shared. Once detached, a new agent may send its own.
+		// An empty list tells viewers that no screen is shared.
 		if packet, err := protocol.BuildControlPacket(protocol.ControlMessage{Type: protocol.ControlDisplays}); err == nil {
 			s.SetDisplays(packet)
 		}
-		s.DetachAgent(conn)
 		if h.RTC != nil {
 			h.RTC.AgentLeft(s)
 		}
 		_ = s.SetAgentConnectionState(session.ConnectionStateDisconnected, "agent websocket closed")
+		// Last, because a new agent can connect from here on, and the steps above would undo its work.
+		s.DetachAgent(conn)
 		slog.Info("agent disconnected", "sessionId", s.ID, "role", session.RoleAgent)
 		_ = conn.Close()
 	}()
