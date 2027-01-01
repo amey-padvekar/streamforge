@@ -1,15 +1,15 @@
-# @streamforge/viewer
+# streamforge-viewer
 
 Shows a screen shared with StreamForge inside your own web page. No dependencies.
 
-[examples/helpco](../../examples/helpco) is a complete product built on it: a backend, a customer app and a staff page.
+[examples/helpco](https://github.com/amey-padvekar/streamforge/tree/master/examples/helpco) is a complete product built on it: a backend, a customer app and a staff page.
 
 ## Install
 
 The package is not on npm yet. Build a file that any project can install:
 
 ```bash
-cd web/viewer && npm install && npm run build && npm pack
+cd web/viewer && npm install && npm pack
 # in your project:
 npm install /path/to/streamforge-viewer-0.1.0.tgz
 ```
@@ -41,7 +41,7 @@ Tokens let people join until `expiresAt`, 30 minutes after creation. They cannot
 **3. Your page shows the screen:**
 
 ```js
-import { Viewer } from "@streamforge/viewer";
+import { Viewer } from "streamforge-viewer";
 
 const viewer = new Viewer({
   serverUrl: "https://stream.example.com",
@@ -68,13 +68,13 @@ Viewers then get the status `ended` with the reason `session_not_found`.
 
 ## Private sessions
 
-In a private session the two computers connect directly, and the StreamForge server cannot see the screen. Use it for one or two viewers. The agent must be the macOS one, and your page must use HTTPS. [ADR-004](../../docs/adr/ADR-004-private-sessions.md) explains what it does and does not protect against.
+In a private session the two computers connect directly, and the StreamForge server cannot see the screen. Use it for one or two viewers. The agent must be the macOS one, and your page must use HTTPS. [ADR-004](https://github.com/amey-padvekar/streamforge/blob/master/docs/adr/ADR-004-private-sessions.md) explains what it does and does not protect against.
 
 1. Create the session with the body `{"private": true}`.
 2. Create a key, and do not send it to the StreamForge server:
 
    ```js
-   import { deriveWatchKey, newKey } from "@streamforge/viewer";
+   import { deriveWatchKey, newKey } from "streamforge-viewer";
    const key = newKey();
    const watchKey = await deriveWatchKey(key);
    ```
@@ -102,3 +102,7 @@ Two computers on different networks need the server's `TURN_PORT` setting. When 
 | `onDisplaysChange(displays)` | The displays to choose from. Empty when no screen is shared. |
 
 If your site sends a Content-Security-Policy, add the StreamForge server to `connect-src`, with both `https://` and `wss://`.
+
+## License
+
+[Apache 2.0](LICENSE)

@@ -11,7 +11,7 @@ Streamforge is a low-latency remote display streaming platform focused on real-t
 - `internal/agent` — capture, encoding, scheduling, input, and transport internals
 - `internal/server` — auth, metrics, routing, sessions, and transport internals
 - `internal/protocol` — shared binary protocol definitions and helpers
-- `web/viewer` — browser viewer application and the [`@streamforge/viewer` SDK](web/viewer/README.md)
+- `web/viewer` — browser viewer application and the [`streamforge-viewer` SDK](web/viewer/README.md)
 - `examples/helpco` — example product that embeds a shared screen in its own page
 - `docs/design` — architecture and implementation documents
 - `docs/adr` — architectural decision records
@@ -135,3 +135,7 @@ flowchart LR
     A -.-> C
 ```
 <!-- portfolio:end -->
+
+## License
+
+[Apache 2.0](LICENSE)

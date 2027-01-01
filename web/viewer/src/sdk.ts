@@ -1,4 +1,4 @@
-/** The public API of @streamforge/viewer: shows a shared screen in a canvas on any website. */
+/** The public API of streamforge-viewer: shows a shared screen in a canvas on any website. */
 // The imports end in ".js" so that the published types work in every project.
 import { type InputCaptureHandle, startInputCapture } from "./input.js";
 import type { DisplayInfo } from "./protocol.js";

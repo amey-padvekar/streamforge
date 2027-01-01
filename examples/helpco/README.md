@@ -4,7 +4,7 @@ A made-up support company that builds StreamForge into its own product. A custom
 
 - `server.mjs`: HelpCo's backend. It creates sessions and hands each side only the token it needs.
 - `customer.mjs`: stands in for HelpCo's desktop app. It starts the StreamForge agent.
-- `index.html`: the staff page, using `@streamforge/viewer`.
+- `index.html`: the staff page, using `streamforge-viewer`.
 
 ## Run it
 

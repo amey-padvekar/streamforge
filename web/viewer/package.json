@@ -1,7 +1,13 @@
 {
-  "name": "@streamforge/viewer",
-  "private": true,
+  "name": "streamforge-viewer",
   "version": "0.1.0",
+  "description": "Shows a screen shared with StreamForge in any web page, with remote mouse and keyboard.",
+  "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/amey-padvekar/streamforge.git",
+    "directory": "web/viewer"
+  },
   "type": "module",
   "exports": {
     ".": {
@@ -12,12 +18,17 @@
   "files": [
     "dist/sdk"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build && npm run build:sdk",
     "preview": "vite preview",
     "test": "vitest run",
-    "build:sdk": "vite build --config vite.sdk.config.ts && tsc -p tsconfig.sdk.json"
+    "build:sdk": "vite build --config vite.sdk.config.ts && tsc -p tsconfig.sdk.json",
+    "prepack": "npm run build",
+    "prepublishOnly": "npm test"
   },
   "devDependencies": {
     "@fontsource-variable/archivo": "^6.0.2",

@@ -9,7 +9,7 @@ const PORT = Number(process.env.PORT ?? 3000);
 
 const FILES = {
   "/": ["index.html", "text/html; charset=utf-8"],
-  // With a bundler, install @streamforge/viewer instead of serving this file.
+  // With a bundler, install streamforge-viewer instead of serving this file.
   "/viewer.js": ["../../web/viewer/dist/sdk/viewer.js", "text/javascript"],
 };
 

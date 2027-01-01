@@ -6,7 +6,7 @@
     <title>HelpCo desk</title>
     <link rel="icon" href="data:," />
     <script type="importmap">
-      { "imports": { "@streamforge/viewer": "/viewer.js" } }
+      { "imports": { "streamforge-viewer": "/viewer.js" } }
     </script>
     <style>
       :root { --ink: #12304a; --quiet: #4d6679; --sky: #dcebf5; --line: #b9d2e2; --marigold: #ffb81c; }
@@ -65,7 +65,7 @@
     </main>
 
     <script type="module">
-      import { Viewer } from "@streamforge/viewer";
+      import { Viewer } from "streamforge-viewer";
 
       const $ = (id) => document.getElementById(id);
       const STATUS = {
