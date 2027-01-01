@@ -315,9 +315,8 @@ WARN: render dropped because previous frame is still decoding
 
 1. Keep Terminal 4 open with the first viewer still connected
 2. Open the share link in a **new browser tab** or **different browser**
-3. Fill in the same session credentials and connect
-4. Both viewers render the desktop simultaneously
-5. Server logs show:
+3. Both viewers render the desktop simultaneously
+4. Server logs show:
    ```
    msg="session telemetry"
    viewerCount=2
