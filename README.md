@@ -5,7 +5,7 @@ Streamforge is a low-latency remote display streaming platform focused on real-t
 ## Repository layout
 
 - `cmd/agent` — Go agent entrypoint (Windows and macOS, JPEG over WebSocket)
-- `agent-rs` — Rust agent (macOS, H.264 over WebRTC)
+- `agent-rs` — Rust agent (macOS and Windows, H.264 over WebRTC)
 - `apps/mac` — [Mac app](apps/mac/README.md) for the person who shares
 - `cmd/server` — streaming server entrypoint
 - `internal/agent` — capture, encoding, scheduling, input, and transport internals
@@ -33,7 +33,9 @@ Works today:
 
 Not tested on real hardware yet: the Windows agent, and switching between two monitors.
 
-Not built: audio, and the Rust agent for Windows. Group sessions need UDP between the server and both sides.
+The Rust agent for Windows is written and compiles, but has never run on a Windows computer. Until someone tests it, the share page offers the Go agent there, and private sessions only on Macs.
+
+Not built: audio. Group sessions need UDP between the server and both sides.
 
 ## Quick start
 

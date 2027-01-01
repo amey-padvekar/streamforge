@@ -389,7 +389,15 @@ curl http://localhost:8080/api/sessions
 | `FRAME_MODE` | `blocks` | `blocks` sends only changed parts of the screen; `full` sends the whole screen every frame |
 | `ALLOW_INPUT` | `false` | `true` lets viewers with the control token use this computer's mouse and keyboard. macOS asks for the Accessibility permission |
 
-The Rust agent in `agent-rs` reads `SERVER_URL`, `SESSION_ID`, `AGENT_TOKEN`, `ALLOW_INPUT` and, for private sessions, `SESSION_KEY`. With `EXIT_WITH_PARENT` set, it stops when its standard input closes; the Mac app uses that. It always captures up to 30 fps and takes its bit rate from the viewers' connections.
+The Rust agent in `agent-rs` reads `SERVER_URL`, `SESSION_ID`, `AGENT_TOKEN`, `ALLOW_INPUT` and, for private sessions, `SESSION_KEY`. With `EXIT_WITH_PARENT` set, it stops when its standard input closes; the Mac app uses that. To run it on Windows 10 (version 2004) or later, in PowerShell:
+
+```powershell
+$env:SERVER_URL="https://stream.example.com"; $env:SESSION_ID="..."; $env:AGENT_TOKEN="..."; cargo run --release --manifest-path agent-rs/Cargo.toml
+```
+
+The Windows version has not been tested yet. `cargo test captures -- --ignored` in `agent-rs` checks that it can capture and encode the main display. It uses the encoder that is part of Windows, which runs on the processor, and halves screens larger than 2560 × 1600. Administrator prompts cannot be seen or controlled.
+
+The Rust agent always captures up to 30 fps and takes its bit rate from the viewers' connections.
 
 ### Server Environment Variables
 

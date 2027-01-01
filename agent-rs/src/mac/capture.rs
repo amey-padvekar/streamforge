@@ -1,7 +1,10 @@
 //! Screen capture with ScreenCaptureKit, straight into the encoder.
 
 use super::encode::Encoder;
-use crate::{control::Area, publish::Frame};
+use crate::{
+    control::{Area, Screen},
+    publish::Frame,
+};
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use block2::RcBlock;
 use dispatch2::DispatchQueue;
@@ -40,15 +43,6 @@ pub const SILENCE_LIMIT: Duration = Duration::from_secs(5);
 pub const REFRESH_INTERVAL: Duration = Duration::from_millis(100);
 /// Movement blurs the picture at low bit rates. Repeating the last one this often makes it sharp again.
 const REPEATS: u8 = 10;
-
-/// One screen of this computer.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Screen {
-    pub id: u32,
-    pub name: String,
-    pub area: Area,
-    pub primary: bool,
-}
 
 /// Lists the active displays.
 pub fn displays() -> Result<Vec<Screen>> {

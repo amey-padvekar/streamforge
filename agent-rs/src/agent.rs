@@ -1,12 +1,12 @@
 //! Keeps one session going: signs in, sends video, and replays viewer input.
 
 use crate::{
-    control::Controller,
-    mac::{Capture, MacInjector, REFRESH_INTERVAL, SILENCE_LIMIT, Screen, displays},
+    control::{Controller, Screen},
     private::{Event, Viewers},
     proof::{Access, Keys},
     protocol::{self, Control, Display, Input},
     publish::{Feedback, Frame, Publisher},
+    system::{Capture, REFRESH_INTERVAL, SILENCE_LIMIT, SystemInjector, displays},
 };
 use anyhow::{Context, Result, bail, ensure};
 use futures_util::{SinkExt, StreamExt};
@@ -54,7 +54,7 @@ pub enum Stop {
 }
 
 /// Connects again whenever the connection is lost.
-pub async fn run(settings: &Settings, input: &mut Option<Controller<MacInjector>>) -> Stop {
+pub async fn run(settings: &Settings, input: &mut Option<Controller<SystemInjector>>) -> Stop {
     let mut selected = None;
     let mut wait = FIRST_RETRY;
     loop {
@@ -87,7 +87,7 @@ fn session_ended(error: &anyhow::Error) -> bool {
 }
 
 /// Ends with an error when the connection is lost, and without one when this process can no longer capture.
-async fn session(settings: &Settings, input: &mut Option<Controller<MacInjector>>, selected: &mut Option<u32>) -> Result<()> {
+async fn session(settings: &Settings, input: &mut Option<Controller<SystemInjector>>, selected: &mut Option<u32>) -> Result<()> {
     let mut socket = connect(&settings.url).await?;
     sign_in(&mut socket, &settings.token).await?;
     info!("signed in");
@@ -260,7 +260,7 @@ async fn session(settings: &Settings, input: &mut Option<Controller<MacInjector>
 /// Replays one event from a viewer who may control this computer.
 fn replay(
     payload: &[u8],
-    input: &mut Option<Controller<MacInjector>>,
+    input: &mut Option<Controller<SystemInjector>>,
     selected: &mut Option<u32>,
     video: &Video,
     display_check: &mut Interval,
@@ -280,7 +280,7 @@ fn replay(
 }
 
 /// Ends a direct connection. Releases what a controlling viewer may still hold down.
-async fn drop_viewer(viewers: &mut Viewers, id: &str, input: &mut Option<Controller<MacInjector>>) {
+async fn drop_viewer(viewers: &mut Viewers, id: &str, input: &mut Option<Controller<SystemInjector>>) {
     if viewers.leave(id).await == Some(Access::Control)
         && let Some(input) = input
     {

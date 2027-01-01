@@ -1,23 +1,30 @@
 //! Shares this computer's screen with a StreamForge session.
 
-#[cfg(not(target_os = "macos"))]
-compile_error!("this agent only supports macOS so far; use the Go agent in cmd/agent");
+#[cfg(not(any(target_os = "macos", windows)))]
+compile_error!("this agent supports macOS and Windows; use the Go agent in cmd/agent");
 
 mod agent;
 mod control;
 mod h264;
 mod keys;
+#[cfg(target_os = "macos")]
 mod mac;
+#[cfg(any(windows, test))]
+mod nv12;
 mod private;
 mod proof;
 mod protocol;
 mod publish;
+#[cfg(windows)]
+mod win;
 
 use anyhow::{Context, Result, ensure};
 use control::Controller;
-use mac::MacInjector;
-use std::{env, io::stderr, os::unix::process::CommandExt, process::Command, sync::Arc};
-use tokio::signal::unix::{SignalKind, signal};
+#[cfg(target_os = "macos")]
+use mac as system;
+use std::{env, io::stderr, process::Command, sync::Arc};
+#[cfg(windows)]
+use win as system;
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -34,23 +41,22 @@ async fn main() -> Result<()> {
     };
     let mut input = None;
     if env::var("ALLOW_INPUT").is_ok_and(|v| v == "true") {
-        match MacInjector::new() {
+        match system::SystemInjector::new() {
             Ok(injector) => input = Some(Controller::new(injector)),
             Err(error) => tracing::error!(%error, "remote input is off"),
         }
     }
 
-    let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
         stop = agent::run(&settings, &mut input) => match stop {
             agent::Stop::SessionEnded => tracing::info!("the session has ended"),
             // When its capture service restarts, macOS can leave a process unable to capture again.
             agent::Stop::CaptureBroken => {
-                return Err(Command::new(env::current_exe()?).args(env::args_os().skip(1)).exec()).context("restarting failed");
+                return restart().context("restarting failed");
             }
         },
         _ = tokio::signal::ctrl_c() => {}
-        _ = terminate.recv() => {}
+        ended = terminated() => ended?,
         () = parent_gone() => {}
     }
     if let Some(input) = &mut input {
@@ -71,6 +77,40 @@ async fn parent_gone() {
         let _ = gone.send(());
     });
     let _ = wait.await;
+}
+
+/// Replaces this process with a new one.
+#[cfg(unix)]
+fn restart() -> Result<()> {
+    use std::os::unix::process::CommandExt;
+    Err(Command::new(env::current_exe()?).args(env::args_os().skip(1)).exec().into())
+}
+
+/// Runs a new process and waits for it, because Windows cannot replace one.
+#[cfg(windows)]
+fn restart() -> Result<()> {
+    let status = Command::new(env::current_exe()?).args(env::args_os().skip(1)).status()?;
+    std::process::exit(status.code().unwrap_or(1))
+}
+
+/// Waits until the system asks this process to stop.
+#[cfg(unix)]
+async fn terminated() -> Result<()> {
+    use tokio::signal::unix::{SignalKind, signal};
+    signal(SignalKind::terminate())?.recv().await;
+    Ok(())
+}
+
+/// Waits until the system asks this process to stop.
+#[cfg(windows)]
+async fn terminated() -> Result<()> {
+    use tokio::signal::windows::{ctrl_break, ctrl_close};
+    let (mut closed, mut broken) = (ctrl_close()?, ctrl_break()?);
+    tokio::select! {
+        _ = closed.recv() => {}
+        _ = broken.recv() => {}
+    }
+    Ok(())
 }
 
 /// Accepts `http(s)://`, `ws(s)://` or a bare host.

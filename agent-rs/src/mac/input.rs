@@ -15,12 +15,12 @@ use std::time::{Duration, Instant};
 const DOUBLE_CLICK_TIME: Duration = Duration::from_millis(500);
 const DOUBLE_CLICK_DISTANCE: f64 = 4.0;
 
-pub struct MacInjector {
+pub struct SystemInjector {
     clicks: i64,
     last: Option<(u8, Instant, (f64, f64))>,
 }
 
-impl MacInjector {
+impl SystemInjector {
     pub fn new() -> Result<Self> {
         ensure!(
             CGPreflightPostEventAccess() || CGRequestPostEventAccess(),
@@ -42,7 +42,7 @@ impl MacInjector {
     }
 }
 
-impl Injector for MacInjector {
+impl Injector for SystemInjector {
     fn move_to(&mut self, (x, y): (f64, f64), held: u8) {
         let (kind, button) = match held {
             0 => (CGEventType::MouseMoved, CGMouseButton::Left),
@@ -77,7 +77,7 @@ impl Injector for MacInjector {
     }
 
     fn key(&mut self, key: Key, down: bool, modifiers: u8) {
-        let event = CGEvent::new_keyboard_event(None, key.mac, down);
+        let event = CGEvent::new_keyboard_event(None, key.code, down);
         CGEvent::set_flags(event.as_deref(), flags(modifiers));
         post(event.as_deref());
     }
@@ -109,7 +109,7 @@ mod tests {
 
     #[test]
     fn quick_clicks_in_one_place_count_up() {
-        let mut m = MacInjector { clicks: 0, last: None };
+        let mut m = SystemInjector { clicks: 0, last: None };
         let start = Instant::now();
         let mut click = |button, x, ms| {
             m.count_click(button, (x, 0.0), start + Duration::from_millis(ms));
@@ -128,7 +128,7 @@ mod tests {
     #[ignore = "moves the real pointer"]
     fn moves_the_pointer() {
         let pointer = || CGEvent::location(CGEvent::new(None).as_deref());
-        let mut injector = MacInjector::new().unwrap();
+        let mut injector = SystemInjector::new().unwrap();
         let start = pointer();
         let target = (if start.x >= 1.0 { start.x - 1.0 } else { start.x + 1.0 }, start.y);
         injector.move_to(target, 0);

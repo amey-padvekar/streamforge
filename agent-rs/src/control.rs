@@ -18,6 +18,15 @@ pub struct Area {
     pub height: f64,
 }
 
+/// One screen of this computer.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Screen {
+    pub id: u32,
+    pub name: String,
+    pub area: Area,
+    pub primary: bool,
+}
+
 /// Posts events to the operating system. Buttons: 0 none, 1 left, 2 right, 3 middle.
 pub trait Injector {
     fn move_to(&mut self, at: (f64, f64), held: u8);
@@ -120,6 +129,10 @@ fn mask(button: u8) -> u8 {
 mod tests {
     use super::*;
 
+    fn code(name: &str) -> u16 {
+        crate::keys::lookup(name).unwrap().code
+    }
+
     #[derive(Default)]
     struct Recorder(Vec<String>);
 
@@ -134,7 +147,7 @@ mod tests {
             self.0.push(format!("wheel {dx} {dy}"));
         }
         fn key(&mut self, key: Key, down: bool, modifiers: u8) {
-            self.0.push(format!("key {} {down} mods {modifiers}", key.mac));
+            self.0.push(format!("key {} {down} mods {modifiers}", key.code));
         }
     }
 
@@ -204,10 +217,10 @@ mod tests {
         assert_eq!(
             c.injector.0,
             [
-                "key 56 true mods 4",
-                "key 0 true mods 4",
-                "key 0 false mods 4",
-                "key 56 false mods 0"
+                format!("key {} true mods 4", code("ShiftLeft")),
+                format!("key {} true mods 4", code("KeyA")),
+                format!("key {} false mods 4", code("KeyA")),
+                format!("key {} false mods 0", code("ShiftLeft"))
             ]
         );
     }
@@ -246,6 +259,9 @@ mod tests {
         c.injector.0.clear();
         c.release_all();
         c.release_all();
-        assert_eq!(c.injector.0, ["key 0 false mods 0", "button 1 false mods 0"]);
+        assert_eq!(
+            c.injector.0,
+            [format!("key {} false mods 0", code("KeyA")), "button 1 false mods 0".to_owned()]
+        );
     }
 }

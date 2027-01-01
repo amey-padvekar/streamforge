@@ -27,7 +27,11 @@ jobs:
       - run: go test -race ./...
 
   rust-agent:
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: agent-rs
