@@ -26,12 +26,15 @@ use std::{
         atomic::{AtomicBool, Ordering::Relaxed},
         mpsc as sync_mpsc,
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 use tokio::sync::{Notify, mpsc};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_FRAMES_PER_SECOND: i32 = 30;
+
+/// A capture that is silent for longer has died.
+pub const SILENCE_LIMIT: Duration = Duration::from_secs(5);
 
 /// How often `Capture::refresh` must run.
 pub const REFRESH_INTERVAL: Duration = Duration::from_millis(100);
@@ -81,6 +84,8 @@ pub struct Capture {
 struct Shared {
     state: Mutex<State>,
     want_key_frame: Arc<AtomicBool>,
+    heard: Mutex<Instant>,
+    reported: AtomicBool,
     /// Signalled when macOS ends the capture, for example because the display was unplugged.
     stopped: Notify,
 }
@@ -141,6 +146,8 @@ define_class!(
     unsafe impl SCStreamOutput for Receiver {
         #[unsafe(method(stream:didOutputSampleBuffer:ofType:))]
         unsafe fn output(&self, _: &SCStream, sample: &CMSampleBuffer, _: SCStreamOutputType) {
+            *self.ivars().heard.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+            self.ivars().reported.store(true, Relaxed);
             // Without an image, the sample only says that nothing changed.
             if let Some(image) = unsafe { sample.image_buffer() } {
                 self.ivars().show(image);
@@ -188,6 +195,8 @@ impl Capture {
                 repeats: 0,
             }),
             want_key_frame,
+            heard: Mutex::new(Instant::now()),
+            reported: AtomicBool::new(false),
             stopped: Notify::new(),
         };
 
@@ -221,14 +230,18 @@ impl Capture {
                     Some(&queue),
                 )
                 .map_err(|e| anyhow!("receiving the screen failed: {e}"))?;
+            // From here on, an early return stops the stream.
+            let capture = Self { stream, receiver };
             let (done, started) = sync_mpsc::channel();
-            stream.startCaptureWithCompletionHandler(Some(&RcBlock::new(move |error: *mut NSError| {
-                let _ = done.send(error.as_ref().map(|e| e.to_string()));
-            })));
+            capture
+                .stream
+                .startCaptureWithCompletionHandler(Some(&RcBlock::new(move |error: *mut NSError| {
+                    let _ = done.send(error.as_ref().map(|e| e.to_string()));
+                })));
             if let Some(error) = started.recv_timeout(TIMEOUT).context("starting screen capture timed out")? {
                 bail!("starting screen capture failed: {error}");
             }
-            Ok(Self { stream, receiver })
+            Ok(capture)
         }
     }
 
@@ -245,6 +258,17 @@ impl Capture {
 
     pub fn set_bitrate(&self, bits_per_second: u64) -> Result<()> {
         self.receiver.ivars().state().encoder.set_bitrate(bits_per_second)
+    }
+
+    /// How long ago macOS last reported on the screen, changed or not. It can stop for good
+    /// without an error, when its capture service restarts.
+    pub fn silent_for(&self) -> Duration {
+        self.receiver.ivars().heard.lock().unwrap_or_else(PoisonError::into_inner).elapsed()
+    }
+
+    /// Whether macOS has reported anything since the start.
+    pub fn has_reported(&self) -> bool {
+        self.receiver.ivars().reported.load(Relaxed)
     }
 
     /// Waits until macOS ends the capture.
@@ -302,5 +326,26 @@ mod tests {
         tokio::time::timeout(TIMEOUT, async { while !is_key(&next(&mut receive).await) {} })
             .await
             .expect("no key frame");
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn macos_keeps_reporting() {
+        if !CGPreflightScreenCaptureAccess() {
+            eprintln!("skipped: screen recording is not allowed");
+            return;
+        }
+        let screen = displays().unwrap().into_iter().find(|s| s.primary).unwrap();
+        let (send, mut receive) = mpsc::channel(8);
+        let capture = Capture::start(&screen, 2_000_000, send).unwrap();
+        let (mut longest, mut pictures) = (Duration::ZERO, 0);
+        for _ in 0..80 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            while receive.try_recv().is_ok() {
+                pictures += 1;
+            }
+            longest = longest.max(capture.silent_for());
+        }
+        println!("longest silence {longest:?}, {pictures} pictures");
+        assert!(longest < SILENCE_LIMIT / 2, "macOS was silent for {longest:?}");
     }
 }

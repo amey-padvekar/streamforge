@@ -2,7 +2,7 @@
 
 use crate::{
     control::Controller,
-    mac::{Capture, MacInjector, REFRESH_INTERVAL, Screen, displays},
+    mac::{Capture, MacInjector, REFRESH_INTERVAL, SILENCE_LIMIT, Screen, displays},
     protocol::{self, Control, Display, Input},
     publish::{Frame, Publisher},
 };
@@ -41,7 +41,7 @@ pub struct Settings {
     pub token: String,
 }
 
-/// Runs until the process ends, connecting again whenever the connection is lost.
+/// Connects again whenever the connection is lost. Returns when only a new process can capture the screen.
 pub async fn run(settings: &Settings, input: &mut Option<Controller<MacInjector>>) {
     let mut selected = None;
     let mut wait = FIRST_RETRY;
@@ -54,14 +54,14 @@ pub async fn run(settings: &Settings, input: &mut Option<Controller<MacInjector>
         if started.elapsed() > LAST_RETRY {
             wait = FIRST_RETRY;
         }
-        if let Err(error) = result {
-            warn!(error = format!("{error:#}"), retry_in = ?wait, "connection lost");
-        }
+        let Err(error) = result else { return };
+        warn!(error = format!("{error:#}"), retry_in = ?wait, "connection lost");
         sleep(wait).await;
         wait = (wait * 2).min(LAST_RETRY);
     }
 }
 
+/// Ends with an error when the connection is lost, and without one when this process can no longer capture.
 async fn session(settings: &Settings, input: &mut Option<Controller<MacInjector>>, selected: &mut Option<u32>) -> Result<()> {
     let (mut socket, _) = timeout(REPLY_TIMEOUT, connect_async(&settings.url))
         .await
@@ -150,6 +150,14 @@ async fn session(settings: &Settings, input: &mut Option<Controller<MacInjector>
                     Err(error) => { warn!(%error, "display check failed"); continue }
                 };
                 let Some(screen) = pick(&now, *selected) else { continue };
+                if let Some(capture) = video.capture.as_ref().filter(|c| c.silent_for() > SILENCE_LIMIT) {
+                    if !capture.has_reported() {
+                        warn!("a new screen capture stayed silent; restarting the agent");
+                        break Ok(());
+                    }
+                    warn!("screen capture went silent; starting it again");
+                    video.capture = None;
+                }
                 video.show(screen);
                 let list = describe(&now, screen);
                 if list != screens {

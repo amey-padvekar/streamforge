@@ -14,7 +14,7 @@ mod publish;
 use anyhow::{Context, Result, ensure};
 use control::Controller;
 use mac::MacInjector;
-use std::{env, io::stderr};
+use std::{env, io::stderr, os::unix::process::CommandExt, process::Command};
 use tokio::signal::unix::{SignalKind, signal};
 
 #[tokio::main]
@@ -35,7 +35,10 @@ async fn main() -> Result<()> {
 
     let mut terminate = signal(SignalKind::terminate())?;
     tokio::select! {
-        () = agent::run(&settings, &mut input) => {}
+        () = agent::run(&settings, &mut input) => {
+            // When its capture service restarts, macOS can leave a process unable to capture again.
+            return Err(Command::new(env::current_exe()?).args(env::args_os().skip(1)).exec()).context("restarting failed");
+        }
         _ = tokio::signal::ctrl_c() => {}
         _ = terminate.recv() => {}
     }

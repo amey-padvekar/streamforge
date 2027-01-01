@@ -25,6 +25,8 @@ H.264 constrained baseline, because every browser decodes it. High profile would
 
 Movement looks blurry at low bit rates, and macOS sends no pictures while the screen is still. The agent therefore repeats the last picture ten times within a second after each change, which lets the encoder sharpen it.
 
+macOS reports on the screen about every 33 ms, even when nothing changed. Its capture service can restart and leave a capture silent without an error. After 5 seconds of silence the agent starts the capture again, and if the new one never reports anything, the agent replaces its own process. Run one agent per Mac: a second one can interrupt the first one's capture.
+
 ## Network
 
 Link-local addresses are not offered. Each VPN and virtual interface has one, and trying them all delayed connections by seconds.
